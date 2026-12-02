@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import ClipList from '@/components/annotate/ClipList.vue'
 import VideoWall from '@/components/annotate/VideoWall.vue'
 import SliceTimeline from '@/components/annotate/SliceTimeline.vue'
+import ApprovedView from '@/views/ApprovedView.vue'
 import { fmtT } from '@/components/annotate/motion'
 import { CLIP_ST, colorOf, useAnnotate, type Clip, type Seg } from '@/stores/annotate'
 import {
@@ -35,7 +36,7 @@ const session = useSession()
 const router = useRouter()
 
 const canReview = computed(() => session.can('review'))
-const activeTab = ref<'review' | 'stats'>('review')
+const activeTab = ref<'review' | 'approved' | 'stats'>('review')
 const shortcutGuideOpen = ref(false)
 const busy = ref(false)
 
@@ -433,6 +434,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
     <div class="row" style="gap:8px;align-items:center">
       <div class="seg" role="tablist">
         <button type="button" role="tab" :aria-selected="activeTab === 'review'" @click="activeTab = 'review'"><span>审核</span></button>
+        <button v-if="session.isAdmin" type="button" role="tab" :aria-selected="activeTab === 'approved'" @click="activeTab = 'approved'"><span>全部已审</span></button>
         <button type="button" role="tab" :aria-selected="activeTab === 'stats'" @click="activeTab = 'stats'"><span>质量统计</span></button>
       </div>
       <a-button size="small" @click="router.push({ name: 'dict' })"><AppIcon name="layers" size="sm" />标注字典 <span class="mono muted" style="margin-left:4px">{{ dict.version }}</span></a-button>
@@ -594,7 +596,12 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
     </div>
   </template>
 
-  <!-- TAB 2: 质量统计（对接 GET /review/stats & GET/PUT /review/settings/sample-ratio） -->
+  <!-- TAB 2: 全部已审（仅管理员可见） -->
+  <template v-else-if="activeTab === 'approved'">
+    <ApprovedView embedded />
+  </template>
+
+  <!-- TAB 3: 质量统计（对接 GET /review/stats & GET/PUT /review/settings/sample-ratio） -->
   <template v-else>
     <div class="row between" style="margin-bottom:12px">
       <div class="seg" role="group" aria-label="统计周期">

@@ -11,7 +11,6 @@ const loaders: Record<PageKey, () => Promise<unknown>> = {
   pipeline: () => import('@/views/PipelineView.vue'),
   annotate: () => import('@/views/AnnotateView.vue'),
   review: () => import('@/views/ReviewView.vue'),
-  approved: () => import('@/views/ApprovedView.vue'),
   datasets: () => import('@/views/DatasetsView.vue'),
   storage: () => import('@/views/StorageView.vue'),
   devices: () => import('@/views/DevicesView.vue'),

@@ -18,6 +18,7 @@ import { colorOf, mapItemToClip, type Clip } from '@/stores/annotate'
 import { useDict } from '@/stores/dict'
 import { toast } from '@/composables/toast'
 
+const props = defineProps<{ embedded?: boolean }>()
 const dict = useDict()
 
 /* 筛选与分页 */
@@ -185,7 +186,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PageHead title="已审核数据" desc="全局查看所有审核通过及免检通过的标注数据，支持多视角与位姿轨迹回看">
+  <PageHead v-if="!props.embedded" title="已审核数据" desc="全局查看所有审核通过及免检通过的标注数据，支持多视角与位姿轨迹回看">
     <div class="row" style="gap:8px;align-items:center">
       <span class="muted" style="font-size:12.5px">共 {{ stats.total }} 条已通过</span>
       <a-button size="small" :loading="loading" @click="() => fetchList()">
@@ -210,6 +211,9 @@ onBeforeUnmount(() => {
         allow-clear
         @search="() => fetchList(true)"
       />
+      <a-button v-if="props.embedded" :loading="loading" style="min-width:74px" @click="() => fetchList()">
+        <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
+      </a-button>
     </div>
 
     <a-table

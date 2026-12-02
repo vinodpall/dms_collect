@@ -42,9 +42,10 @@
 .pp-body { flex: 1; min-height: 0; display: flex; }
 .pp-side { flex: none; width: 216px; display: flex; flex-direction: column; background: var(--side-bg); border-right: 1px solid rgba(var(--glow),.12); transition: width .2s cubic-bezier(.2, 0, 0, 1); overflow: hidden; }
 .pp-side.collapsed { width: 64px; }
-.pp-menu.ant-menu { flex: 1; width: 100% !important; overflow-y: auto; overflow-x: hidden; background: transparent !important; border-inline-end: 0 !important; padding: 6px 10px 12px; }
-.pp-menu .ant-menu-item-group-title { padding: 14px 12px 4px; font-size: 11px; letter-spacing: .14em; color: var(--faint); }
-.pp-menu .ant-menu-item { height: 38px; line-height: 38px; border-radius: 6px; margin-block: 2px; color: var(--muted); }
+.pp-menu.ant-menu { flex: 1; width: 100% !important; overflow-y: auto; overflow-x: hidden; background: transparent !important; border-inline-end: 0 !important; padding: 4px 10px 8px; scrollbar-width: none; }
+.pp-menu.ant-menu::-webkit-scrollbar { width: 0; height: 0; }
+.pp-menu .ant-menu-item-group-title { padding: 10px 12px 2px; font-size: 11px; letter-spacing: .14em; color: var(--faint); }
+.pp-menu .ant-menu-item { height: 34px; line-height: 34px; border-radius: 6px; margin-block: 1px; color: var(--muted); }
 .pp-menu .ant-menu-item-selected { color: var(--menu-on) !important; background: linear-gradient(90deg, rgba(var(--glow),.26), rgba(var(--glow),.04)) !important; box-shadow: inset 2px 0 0 var(--cyan); }
 .pp-menu .pp-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-menu .ant-menu-item.pp-menu-unwired .pp-menu-name,
