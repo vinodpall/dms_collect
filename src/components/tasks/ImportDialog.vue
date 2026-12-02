@@ -907,7 +907,7 @@ const itemCols = [
                   {{ mode === 'umi_server' ? '勾选服务器录制目录' : mode === 'umi_upload' ? '选择 UMI 原始目录' : '选择视频文件' }}
                 </b>
               </div>
-              <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:wrap">
+              <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:nowrap">
                 <a-button
                   v-if="vioEnabled && noTrajReadyDirs.length"
                   size="small"
@@ -917,10 +917,15 @@ const itemCols = [
                   :disabled="!mayOperate"
                   @click="runVio(noTrajReadyDirs)"
                 >
-                  <AppIcon name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
+                  <AppIcon v-if="!vioBatchBusy" name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
                 </a-button>
-                <a-button size="small" :loading="localRecLoading" @click="() => fetchLocalRecordings()">
-                  <AppIcon name="refresh" size="sm" />刷新目录
+                <a-button
+                  size="small"
+                  style="min-width:92px"
+                  :loading="localRecLoading"
+                  @click="() => fetchLocalRecordings()"
+                >
+                  <AppIcon v-if="!localRecLoading" name="refresh" size="sm" />刷新目录
                 </a-button>
               </div>
             </div>
