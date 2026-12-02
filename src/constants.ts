@@ -2,12 +2,12 @@ export const TODAY = '20261013'
 
 /** 角色标识：内置 admin / op / ann / rev / mt，可在「角色权限」页新增自定义角色 */
 export type RoleKey = string
-export type PageKey = 'dashboard' | 'tasks' | 'monitor' | 'pipeline' | 'annotate' | 'review' | 'dict' | 'datasets' | 'storage' | 'devices' | 'logs' | 'system' | 'users' | 'roles'
+export type PageKey = 'dashboard' | 'tasks' | 'monitor' | 'pipeline' | 'annotate' | 'review' | 'approved' | 'dict' | 'datasets' | 'storage' | 'devices' | 'logs' | 'system' | 'users' | 'roles'
 
 export interface RoleDef { name: string; user: string; init: string; all?: boolean; pages: PageKey[]; can: Record<string, 1> }
 /** 内置角色的初始权限（角色权限页可调整，持久化在浏览器本地） */
 export const ROLES: Record<RoleKey, RoleDef> = {
-  admin: { name: '系统管理员', user: '周工', init: '周', all: true, pages: ['dashboard', 'tasks', 'monitor', 'pipeline', 'annotate', 'review', 'dict', 'datasets', 'storage', 'devices', 'logs', 'system', 'users', 'roles'], can: {} },
+  admin: { name: '系统管理员', user: '周工', init: '周', all: true, pages: ['dashboard', 'tasks', 'monitor', 'pipeline', 'annotate', 'review', 'approved', 'dict', 'datasets', 'storage', 'devices', 'logs', 'system', 'users', 'roles'], can: {} },
   op: { name: '采集操作员', user: '张杰', init: '张', pages: ['dashboard', 'tasks', 'monitor'], can: { tasks: 1, monitor: 1 } },
   ann: { name: '标注员', user: '林悦', init: '林', pages: ['dashboard', 'pipeline', 'annotate', 'datasets', 'logs'], can: { annotate: 1, pipeline: 1, datasets: 1 } },
   rev: { name: '审核员', user: '陈静', init: '陈', pages: ['dashboard', 'pipeline', 'annotate', 'review', 'datasets', 'logs'], can: { review: 1, pipeline: 1, datasets: 1 } },
@@ -18,7 +18,7 @@ export const NO_PERM = '当前角色没有此操作权限'
 export const NAV_GROUPS: { g: string; items: PageKey[] }[] = [
   { g: '概览', items: ['dashboard'] },
   { g: '采集', items: ['tasks', 'monitor'] },
-  { g: '数据治理', items: ['pipeline', 'annotate', 'review', 'dict', 'datasets'] },
+  { g: '数据治理', items: ['pipeline', 'annotate', 'review', 'approved', 'dict', 'datasets'] },
   { g: '资源与系统', items: ['storage', 'devices', 'logs', 'system'] },
   { g: '用户与权限', items: ['users', 'roles'] },
 ]
@@ -29,6 +29,7 @@ export const PAGE_META: Record<PageKey, { title: string; icon: string }> = {
   pipeline: { title: '处理流水线', icon: 'flow' },
   annotate: { title: '标注工作台', icon: 'tag' },
   review: { title: '审核工作台', icon: 'check' },
+  approved: { title: '已审核数据', icon: 'inbox' },
   dict: { title: '标注字典', icon: 'layers' },
   datasets: { title: '数据集管理', icon: 'db' },
   storage: { title: '存储管理', icon: 'drive' },
