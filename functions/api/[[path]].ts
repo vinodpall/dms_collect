@@ -15,9 +15,7 @@ export const onRequest = async (context: any) => {
 
   const url = new URL(context.request.url)
 
-  // Cloudflare 禁止直接使用裸 IP (报 error code: 1003 Direct IP access not allowed)
-  // 使用 sslip.io 自动通配域名 (39-185-83-71.sslip.io 解析到 39.185.83.71)
-  const backendBase = context.env?.BACKEND_URL || 'http://39-185-83-71.sslip.io:8001'
+  const backendBase = context.env?.BACKEND_URL || 'http://10.10.1.93:8000'
   const targetUrl = `${backendBase}${url.pathname}${url.search}`
 
   const reqHeaders = new Headers(context.request.headers)
