@@ -10,22 +10,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-deploy:
-    runs-on: self-hosted
+  build:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Check Node.js
-        run: |
-          node -v
-          npm -v
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --registry=https://registry.npmmirror.com
+        run: npm ci
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Pack dist
+        run: tar -czf dist.tar.gz -C dist .
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dms-collect-dist
+          path: dist.tar.gz
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: self-hosted
+    steps:
+      - name: Download dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dms-collect-dist
 
       - name: Deploy dist to local Nginx root
         run: |
@@ -35,7 +55,8 @@ jobs:
           mkdir -p "$PARENT"
           rm -rf "${TARGET}.next"
           mkdir -p "${TARGET}.next"
-          cp -a dist/. "${TARGET}.next/"
+          tar -xzf dist.tar.gz -C "${TARGET}.next"
+          rm -f dist.tar.gz
           rm -rf "${TARGET}.bak"
           if [ -d "$TARGET" ]; then mv "$TARGET" "${TARGET}.bak"; fi
           mv "${TARGET}.next" "$TARGET"
