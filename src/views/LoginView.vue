@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { NAV_GROUPS } from '@/constants'
+import { authApi } from '@/api'
 import { useSession } from '@/stores/session'
+import { toast } from '@/composables/toast'
 import '@/styles/login.css'
 
 const session = useSession()
@@ -19,6 +21,13 @@ const showPwd = ref(false)
 const uErr = computed(() => (touched.u && !f.u.trim() ? '请输入账号' : ''))
 const pErr = computed(() => (touched.p && !f.p ? '请输入密码' : ''))
 
+/* 首次登录强制修改初始密码 */
+const inResetMode = computed(() => session.authed && session.mustReset)
+const rf = reactive({ oldPwd: '', newPwd: '', confirmPwd: '' })
+const rErr = ref('')
+const rLoading = ref(false)
+const showNewPwd = ref(false)
+
 async function submit() {
   touched.u = touched.p = true
   err.value = ''
@@ -27,6 +36,13 @@ async function submit() {
   const e = await session.login(f.u, f.p, f.remember)
   loading.value = false
   if (e) { err.value = e; shake.value = false; requestAnimationFrame(() => { shake.value = true }); return }
+  if (session.mustReset) {
+    rf.oldPwd = f.p
+    rf.newPwd = ''
+    rf.confirmPwd = ''
+    rErr.value = ''
+    return
+  }
   const r = typeof route.query.redirect === 'string' ? route.query.redirect : ''
   if (r && r.startsWith('/')) {
     router.replace(r)
@@ -37,6 +53,43 @@ async function submit() {
     router.replace({ name: first })
   }
 }
+
+async function submitReset() {
+  rErr.value = ''
+  if (!rf.oldPwd) { rErr.value = '请输入当前临时密码'; return }
+  if (rf.newPwd.length < 6) { rErr.value = '新密码长度不能少于 6 位'; return }
+  if (rf.newPwd === rf.oldPwd) { rErr.value = '新密码不能与初始密码相同'; return }
+  if (rf.newPwd !== rf.confirmPwd) { rErr.value = '两次输入的新密码不一致'; return }
+  rLoading.value = true
+  try {
+    const account = session.user?.u || f.u
+    await authApi.changePassword({ old_password: rf.oldPwd, new_password: rf.newPwd })
+    await session.logout()
+    f.u = account
+    f.p = ''
+    touched.p = false
+    rf.oldPwd = ''
+    rf.newPwd = ''
+    rf.confirmPwd = ''
+    toast('初始密码已修改，请使用新密码重新登录')
+  } catch (e: any) {
+    rErr.value = e?.message || '修改密码失败，请重试'
+    shake.value = false
+    requestAnimationFrame(() => { shake.value = true })
+  } finally {
+    rLoading.value = false
+  }
+}
+
+async function cancelReset() {
+  await session.logout()
+  rf.oldPwd = ''
+  rf.newPwd = ''
+  rf.confirmPwd = ''
+  rErr.value = ''
+  f.p = ''
+}
+
 document.title = '登录 · 数采管理平台'
 
 /* ---------- 主视觉 ---------- */
@@ -76,7 +129,41 @@ onBeforeUnmount(() => { api?.dispose() })
     </div>
 
     <section class="lg-side">
-      <form class="lg-card" novalidate @submit.prevent="submit">
+      <!-- 首次登录强制修改初始密码 -->
+      <form v-if="inResetMode" class="lg-card" novalidate @submit.prevent="submitReset">
+        <span class="cn tl" /><span class="cn tr" /><span class="cn bl" /><span class="cn br" />
+        <div class="lg-card-head">
+          <h2>修改初始密码</h2>
+          <p class="sub">账号 {{ session.user?.u }} 为首次登录，请先设置新密码后再登录系统</p>
+        </div>
+        <div v-if="rErr" class="lg-err" :class="{ shake }" role="alert"><AppIcon name="alert" size="sm" />{{ rErr }}</div>
+        <label class="lg-field">
+          <span class="lg-lb">当前临时密码</span>
+          <span class="lg-box">
+            <input v-model="rf.oldPwd" type="password" placeholder="请输入初始临时密码" autocomplete="current-password" />
+          </span>
+        </label>
+        <label class="lg-field">
+          <span class="lg-lb">新密码</span>
+          <span class="lg-box">
+            <input v-model="rf.newPwd" :type="showNewPwd ? 'text' : 'password'" placeholder="至少 6 位，区分大小写" autocomplete="new-password" />
+            <button type="button" class="lg-eye" :aria-label="showNewPwd ? '隐藏密码' : '显示密码'" @click="showNewPwd = !showNewPwd"><AppIcon :name="showNewPwd ? 'eyeoff' : 'eye'" size="sm" /></button>
+          </span>
+        </label>
+        <label class="lg-field">
+          <span class="lg-lb">确认新密码</span>
+          <span class="lg-box">
+            <input v-model="rf.confirmPwd" :type="showNewPwd ? 'text' : 'password'" placeholder="再次输入新密码" autocomplete="new-password" />
+          </span>
+        </label>
+        <button type="submit" class="lg-go" :disabled="rLoading">{{ rLoading ? '提交中…' : '确认修改并返回登录' }}</button>
+        <div class="lg-row" style="justify-content:center;margin-top:4px">
+          <button type="button" style="background:none;border:0;color:inherit;cursor:pointer;font-size:12.5px;text-decoration:underline" @click="cancelReset">返回切换账号</button>
+        </div>
+      </form>
+
+      <!-- 常规账号登录 -->
+      <form v-else class="lg-card" novalidate @submit.prevent="submit">
         <span class="cn tl" /><span class="cn tr" /><span class="cn bl" /><span class="cn br" />
         <div class="lg-card-head">
           <h2>账号登录</h2>

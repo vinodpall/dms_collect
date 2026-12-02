@@ -65,6 +65,7 @@ export const useSession = defineStore('session', () => {
   const token = ref<string | null>(initialToken)
   const profile = ref<UserSessionProfile | null>(cachedProfile)
   const authed = computed(() => !!token.value && !!profile.value)
+  const mustReset = computed(() => !!profile.value?.mustReset)
   const role = computed<RoleKey>(() => profile.value?.role ?? '')
   const isAdmin = computed(() => role.value === 'admin' || !!profile.value?.isAll)
 
@@ -123,6 +124,11 @@ export const useSession = defineStore('session', () => {
     window.addEventListener('dms:unauthorized', () => {
       clearSessionLocal()
     })
+    window.addEventListener('dms:must-reset-pwd', () => {
+      if (profile.value && !profile.value.mustReset) {
+        saveProfile({ ...profile.value, mustReset: true })
+      }
+    })
   }
 
   /**
@@ -153,9 +159,12 @@ export const useSession = defineStore('session', () => {
       saveProfile(userProfile)
       lsSet('dms-user', remember ? userProfile.id : '')
 
-      // 同步完整用户信息（包含 is_all、phone、email 等）并通知已对接 store 刷新
+      // 同步完整用户信息（包含 is_all、phone、email 等）
       await fetchMe()
-      window.dispatchEvent(new CustomEvent('dms:login'))
+      // 首次登录需修改临时密码时不广播 dms:login，避免各业务 store 并发触发 40105
+      if (!profile.value?.mustReset) {
+        window.dispatchEvent(new CustomEvent('dms:login'))
+      }
       return null
     } catch (err: any) {
       return err.message || '登录失败，请检查账号密码'
@@ -262,6 +271,7 @@ export const useSession = defineStore('session', () => {
     user,
     role,
     authed,
+    mustReset,
     login,
     logout,
     fetchMe,

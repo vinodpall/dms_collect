@@ -8,6 +8,7 @@ import { NO_PERM } from '@/constants'
 import { useAccess, tempPwd, type UserRow } from '@/stores/access'
 import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
+import { copyToClipboard } from '@/utils'
 import { confirmDlg } from '@/composables/confirm'
 
 const access = useAccess()
@@ -148,11 +149,10 @@ async function save() {
     md.busy = false
   }
 }
-function copy(t: string) {
-  navigator.clipboard?.writeText(t).then(
-    () => toast('已复制'),
-    () => toast('复制失败，请手动选择复制', { type: 'warn' })
-  )
+async function copy(t: string) {
+  const ok = await copyToClipboard(t)
+  if (ok) toast('已复制到剪贴板')
+  else toast('复制失败，请手动选择复制', { type: 'warn' })
 }
 
 /* 启停 / 重置密码 / 删除 */

@@ -57,6 +57,11 @@ if (typeof window !== 'undefined') {
       router.replace({ name: 'login', query: redirect }).catch(() => {})
     }
   })
+  window.addEventListener('dms:must-reset-pwd', () => {
+    if (router.currentRoute.value.name !== 'login') {
+      router.replace({ name: 'login' }).catch(() => {})
+    }
+  })
 }
 
 router.beforeEach(async (to) => {
@@ -65,6 +70,9 @@ router.beforeEach(async (to) => {
     await s0.ensureVerified()
   }
   if (!s0.authed && !to.meta.public) return { name: 'login', query: to.fullPath === '/dashboard' ? {} : { redirect: to.fullPath } }
+  if (s0.authed && s0.mustReset) {
+    return to.name === 'login' ? true : { name: 'login' }
+  }
   if (s0.authed && to.name === 'login') return { name: 'dashboard' }
   const page = to.meta.page as PageKey | undefined
   if (!page) return true

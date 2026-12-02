@@ -18,3 +18,33 @@ export function lsGet(k: string): string | null {
 export function lsSet(k: string, v: string) {
   try { localStorage.setItem(k, v) } catch { /* 隐私模式 */ }
 }
+/** 兼容 HTTP（非安全上下文）与 HTTPS 的剪贴板复制 */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (!text) return false
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      /* 降级到 execCommand */
+    }
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.left = '-9999px'
+    ta.style.top = '0'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.focus({ preventScroll: true })
+    ta.select()
+    ta.setSelectionRange(0, text.length)
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}

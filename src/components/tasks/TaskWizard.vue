@@ -10,6 +10,7 @@ import { useSession } from '@/stores/session'
 import { useDict } from '@/stores/dict'
 import { DEV_PARAMS, DV_ST, KITS, cfgText, sizeOf, useDevices, type Device } from '@/stores/devices'
 import { toast } from '@/composables/toast'
+import { copyToClipboard } from '@/utils'
 import type { SceneItem } from '@/api'
 
 const props = defineProps<{ open: boolean }>()
@@ -248,9 +249,10 @@ async function pushYamlToStation() {
   toast('已成功下发至算法边缘节点 (Config Hash: ' + Math.random().toString(16).slice(2, 10).toUpperCase() + ')')
 }
 
-function copyYaml() {
-  navigator.clipboard?.writeText(generatedYaml.value)
-  toast('YAML 配置已复制到剪贴板')
+async function copyYaml() {
+  const ok = await copyToClipboard(generatedYaml.value)
+  if (ok) toast('YAML 配置已复制到剪贴板')
+  else toast('复制失败，请手动复制', { type: 'warn' })
 }
 
 function downloadYaml() {

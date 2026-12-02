@@ -13,13 +13,13 @@ dayjs.locale('zh-cn')
 const session = useSession()
 const route = useRoute()
 const router = useRouter()
-const inApp = computed(() => !!route.meta.page && session.authed)
+const inApp = computed(() => !!route.meta.page && session.authed && !session.mustReset)
 const theme = computed(() => buildTheme(session.dark))
 
 watch(
-  () => [session.authed, route.meta.page] as const,
-  ([authed, page]) => {
-    if (!authed && page) {
+  () => [session.authed, session.mustReset, route.meta.page] as const,
+  ([authed, mustReset, page]) => {
+    if ((!authed || mustReset) && page) {
       router.replace({ name: 'login' })
     }
   },

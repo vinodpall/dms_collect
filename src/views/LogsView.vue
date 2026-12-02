@@ -7,6 +7,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { useLogs, type LogEntry } from '@/stores/logs'
 import { getToken, logsApi } from '@/api'
 import { toast } from '@/composables/toast'
+import { copyToClipboard } from '@/utils'
 import type { BadgeKind } from '@/constants'
 
 const logsStore = useLogs()
@@ -114,11 +115,10 @@ function formatJson(v: unknown) {
   }
 }
 
-function copyText(txt: string) {
-  navigator.clipboard?.writeText(txt).then(
-    () => toast('已复制到剪贴板'),
-    () => toast('复制失败，请手动复制', { type: 'warn' })
-  )
+async function copyText(txt: string) {
+  const ok = await copyToClipboard(txt)
+  if (ok) toast('已复制到剪贴板')
+  else toast('复制失败，请手动复制', { type: 'warn' })
 }
 
 async function exportCsv() {

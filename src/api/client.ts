@@ -91,6 +91,16 @@ export async function request<T = any>(endpoint: string, options: RequestOptions
   }
 
   if (res.status === 401 && !options.skipAuth) {
+    let errJson: any = null
+    try {
+      errJson = await res.json()
+    } catch {
+      /* ignore */
+    }
+    if (errJson?.code === 40105) {
+      window.dispatchEvent(new CustomEvent('dms:must-reset-pwd'))
+      throw new ApiError(errJson.message || '请先修改临时密码', 40105, errJson.detail ?? errJson.data)
+    }
     handleUnauthorized()
   }
 
@@ -112,6 +122,10 @@ export async function request<T = any>(endpoint: string, options: RequestOptions
   }
 
   const result: ApiResponse<T> & { detail?: any } = await res.json()
+  if (result.code === 40105 && !options.skipAuth) {
+    window.dispatchEvent(new CustomEvent('dms:must-reset-pwd'))
+    throw new ApiError(result.message || '请先修改临时密码', 40105, result.detail ?? result.data)
+  }
   if (result.code === 401 && !options.skipAuth) {
     handleUnauthorized()
   }

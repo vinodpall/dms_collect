@@ -12,6 +12,7 @@ import { NO_PERM } from '@/constants'
 import { DEV_TYPES, DV_ST, TYPE_LABEL_TO_CODE, useDevices, type DevStatus } from '@/stores/devices'
 import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
+import { copyToClipboard } from '@/utils'
 import type { StationCredentials, StationItem } from '@/api'
 
 const store = useDevices()
@@ -184,11 +185,10 @@ function openEditStation(s: StationItem) {
   })
 }
 
-function copyText(txt: string) {
-  navigator.clipboard?.writeText(txt).then(
-    () => toast('已复制'),
-    () => toast('复制失败，请手动复制', { type: 'warn' })
-  )
+async function copyText(txt: string) {
+  const ok = await copyToClipboard(txt)
+  if (ok) toast('已复制到剪贴板')
+  else toast('复制失败，请手动复制', { type: 'warn' })
 }
 
 async function saveStation() {
