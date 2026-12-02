@@ -108,34 +108,14 @@ const noTrajReadyDirs = computed(() =>
     .map((i) => i.dir),
 )
 
-const recPage = ref(1)
-const REC_PAGE_SIZE = 8
-
-const pagedLocalRecordings = computed<LocalRecordingItem[]>(() => {
-  const list = visibleLocalRecordings.value
-  const maxPage = Math.max(1, Math.ceil(list.length / REC_PAGE_SIZE))
-  const cur = Math.min(recPage.value, maxPage)
-  const start = (cur - 1) * REC_PAGE_SIZE
-  return list.slice(start, start + REC_PAGE_SIZE)
-})
-
-const solvingItems = computed<LocalRecordingItem[]>(() =>
-  (localRec.value?.items ?? []).filter((i) => i.state === 'solving'),
-)
-
-const activeSolving = computed<LocalRecordingItem | null>(() => {
-  const list = solvingItems.value
-  return list.find((i) => i.vio?.state === 'running') ?? list[0] ?? null
-})
-
-const latestFailedVio = computed<LocalRecordingItem | null>(() => {
-  if (activeSolving.value) return null
-  return (
-    (localRec.value?.items ?? []).find(
-      (i) => i.state === 'ready' && !i.has_trajectory && i.vio && (i.vio.state === 'failed' || i.vio.state === 'timeout'),
-    ) ?? null
-  )
-})
+function recCustomRow(record: LocalRecordingItem) {
+  if (record.state !== 'solving') return {}
+  const pct = Math.max(2, Math.min(100, record.vio?.progress ?? 0))
+  return {
+    class: 'imp-row-solving',
+    style: { '--vio-pct': `${pct}%` } as Record<string, string>,
+  }
+}
 
 const totalUploadBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.size, 0))
 const uploadedBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.loaded, 0))
@@ -991,12 +971,14 @@ const itemCols = [
               <!-- 模式 C：服务器目录导入（仅 UMI） -->
               <template v-else>
                 <a-table
+                  class="imp-rec-table"
                   size="small"
                   row-key="dir"
                   :loading="localRecLoading"
                   :columns="recCols"
-                  :data-source="pagedLocalRecordings"
-                  :pagination="false"
+                  :data-source="visibleLocalRecordings"
+                  :custom-row="recCustomRow"
+                  :pagination="{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
                 >
                   <template #bodyCell="{ column, record }">
                     <template v-if="column.key === 'pick'">
@@ -1038,10 +1020,13 @@ const itemCols = [
                     <template v-else-if="column.key === 'info'">
                       <template v-if="record.state === 'solving'">
                         <div class="imp-vio-row">
-                          <span class="imp-vio-running">
-                            <a-spin size="small" />
-                            <span>进行中</span>
-                          </span>
+                          <a-tooltip :title="record.vio?.progress_text || (record.vio?.state === 'queued' ? '排队中，等待算法节点接单' : '正在解算位姿')">
+                            <span class="imp-vio-running">
+                              <span class="imp-vio-pulse" />
+                              <b class="mono">{{ record.vio?.progress ?? 0 }}%</b>
+                              <span v-if="record.vio?.started_at" class="mono muted" style="font-size:11px">{{ fmtElapsed(record.vio.started_at) }}</span>
+                            </span>
+                          </a-tooltip>
                           <a-button
                             size="small"
                             type="link"
@@ -1119,48 +1104,6 @@ const itemCols = [
                     <EmptyState icon="drive" title="服务器目录暂无录制" desc="将 UMI 存储卡内容拷贝至服务器指定目录后点击刷新" />
                   </template>
                 </a-table>
-
-                <div class="imp-rec-foot">
-                  <div class="imp-rec-foot-left">
-                    <div
-                      v-if="activeSolving"
-                      class="imp-vio-pill"
-                      :title="`${activeSolving.dir} · ${activeSolving.vio?.progress_text || '位姿解算中'}`"
-                    >
-                      <span class="imp-vio-pulse" />
-                      <span class="mono imp-vio-dir">{{ activeSolving.dir }}</span>
-                      <span class="imp-vio-sep">·</span>
-                      <span class="imp-vio-msg">{{ activeSolving.vio?.progress_text || (activeSolving.vio?.state === 'queued' ? '排队中' : '解算中') }}</span>
-                      <span class="mono imp-vio-pct">{{ activeSolving.vio?.progress ?? 0 }}%</span>
-                      <span v-if="activeSolving.vio?.started_at" class="mono muted" style="font-size:11px;white-space:nowrap">
-                        {{ fmtElapsed(activeSolving.vio.started_at) }}
-                      </span>
-                      <span v-if="solvingItems.length > 1" class="imp-vio-more">+{{ solvingItems.length - 1 }}</span>
-                      <span class="imp-vio-bar">
-                        <i :style="{ width: Math.max(8, activeSolving.vio?.progress ?? 0) + '%' }" />
-                      </span>
-                    </div>
-                    <div
-                      v-else-if="latestFailedVio"
-                      class="imp-vio-pill err"
-                      :title="latestFailedVio.vio?.error_msg || '位姿解算失败'"
-                    >
-                      <AppIcon name="alert" size="sm" />
-                      <span class="mono">{{ latestFailedVio.dir }}</span>
-                      <span class="imp-vio-msg">{{ latestFailedVio.vio?.error_msg || (latestFailedVio.vio?.state === 'timeout' ? '位姿解算超时' : '位姿解算失败') }}</span>
-                    </div>
-                  </div>
-                  <a-pagination
-                    v-if="visibleLocalRecordings.length"
-                    size="small"
-                    :current="recPage"
-                    :page-size="REC_PAGE_SIZE"
-                    :total="visibleLocalRecordings.length"
-                    :show-size-changer="false"
-                    :show-total="(n: number) => `共 ${n} 条`"
-                    @change="(p: number) => { recPage = p }"
-                  />
-                </div>
               </template>
             </div>
           </div>
@@ -1663,94 +1606,15 @@ const itemCols = [
   justify-content: center;
   gap: 8px;
 }
-.imp-rec-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 10px;
-  min-height: 28px;
-  flex-wrap: wrap;
+.imp-rec-table :deep(tr.imp-row-solving) {
+  background:
+    linear-gradient(90deg, rgba(46, 211, 230, 0.22) 0%, rgba(46, 211, 230, 0.12) var(--vio-pct, 0%), transparent var(--vio-pct, 0%)),
+    linear-gradient(90deg, #2ed3e6 0%, #67e8f9 var(--vio-pct, 0%), transparent var(--vio-pct, 0%)) left bottom / 100% 2px no-repeat !important;
+  transition: background 0.4s ease;
 }
-.imp-rec-foot-left {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-}
-.imp-vio-pill {
-  position: relative;
-  overflow: hidden;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  padding: 5px 12px 7px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(46, 211, 230, 0.14), rgba(14, 165, 233, 0.06));
-  border: 1px solid rgba(46, 211, 230, 0.35);
-  box-shadow: 0 0 12px rgba(46, 211, 230, 0.12);
-  font-size: 12px;
-  color: #dff8fc;
-}
-.imp-vio-pill.err {
-  padding-bottom: 5px;
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.35);
-  box-shadow: none;
-  color: #fca5a5;
-}
-.imp-vio-dir {
-  font-weight: 600;
-  color: #fff;
-  white-space: nowrap;
-}
-.imp-vio-sep {
-  color: rgba(148, 163, 184, 0.6);
-}
-.imp-vio-msg {
-  color: var(--cyan);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.imp-vio-pill.err .imp-vio-msg {
-  color: #fca5a5;
-}
-.imp-vio-pct {
-  color: #67e8f9;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.imp-vio-more {
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(46, 211, 230, 0.2);
-  color: var(--cyan);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.imp-vio-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: rgba(46, 211, 230, 0.15);
-}
-.imp-vio-bar i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #2ed3e6, #67e8f9, #2ed3e6);
-  background-size: 200% 100%;
-  transition: width 0.4s ease;
-  animation: imp-vio-shimmer 1.8s linear infinite;
-}
-@keyframes imp-vio-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+.imp-rec-table :deep(tr.imp-row-solving > td),
+.imp-rec-table :deep(tr.imp-row-solving:hover > td) {
+  background: transparent !important;
 }
 .imp-vio-pulse {
   width: 7px;
