@@ -242,7 +242,7 @@ export interface UploadUrlsResult {
   upload_expires_at: string
 }
 
-export type LocalRecordingState = 'ready' | 'copying' | 'incomplete' | 'importing' | 'imported'
+export type LocalRecordingState = 'ready' | 'copying' | 'incomplete' | 'importing' | 'solving' | 'imported'
 
 export interface LocalRecordingDevice {
   dir: string
@@ -250,6 +250,18 @@ export interface LocalRecordingDevice {
   role?: string | null
   sn?: string | null
   has_trajectory?: boolean
+}
+
+export interface LocalVioInfo {
+  job_id: number
+  state: 'queued' | 'running' | 'failed' | 'timeout' | string
+  progress: number
+  progress_text?: string | null
+  error_msg?: string | null
+  force?: boolean
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
 }
 
 export interface LocalRecordingItem {
@@ -266,12 +278,25 @@ export interface LocalRecordingItem {
   changed_at: string | null
   episode_ids?: number[]
   import_job_id?: number | null
+  vio?: LocalVioInfo | null
 }
 
 export interface LocalRecordingsResult {
   enabled: boolean
+  vio_enabled?: boolean
   stable_seconds: number
   total: number
+  items: LocalRecordingItem[]
+}
+
+export interface LocalVioRequestResult {
+  queued: string[]
+  skipped: string[]
+  items: LocalRecordingItem[]
+}
+
+export interface LocalVioCancelResult {
+  canceled: string[]
   items: LocalRecordingItem[]
 }
 
@@ -317,6 +342,12 @@ export const importsApi = {
   },
   getLocalRecordings(state?: LocalRecordingState) {
     return api.get<LocalRecordingsResult>('/collect/imports/local-recordings', state ? { state } : undefined)
+  },
+  runLocalVio(recordings: string[], force: boolean = false) {
+    return api.post<LocalVioRequestResult>('/collect/imports/local-recordings/vio', { recordings, force })
+  },
+  cancelLocalVio(recordings: string[]) {
+    return api.post<LocalVioCancelResult>('/collect/imports/local-recordings/vio/cancel', { recordings })
   },
 }
 

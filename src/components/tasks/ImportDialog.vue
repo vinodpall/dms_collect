@@ -77,6 +77,7 @@ const keepWarn = ref(true)
 const errorBanner = ref('')
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let vioPollTimer: ReturnType<typeof setInterval> | null = null
 let uploadAbort: AbortController | null = null
 
 const MAX_FILES = 2000
@@ -91,12 +92,21 @@ const sceneOpts = computed(() =>
 )
 
 const serverImportEnabled = computed(() => localRec.value?.enabled !== false)
+const vioEnabled = computed(() => Boolean(localRec.value?.vio_enabled))
+const vioBusyDirs = reactive<Record<string, boolean>>({})
+const vioBatchBusy = ref(false)
 
 const visibleLocalRecordings = computed<LocalRecordingItem[]>(() => {
   const items = localRec.value?.items ?? []
   if (localRecFilter.value === 'ready') return items.filter((i) => i.state === 'ready')
   return items
 })
+
+const noTrajReadyDirs = computed(() =>
+  (localRec.value?.items ?? [])
+    .filter((i) => i.state === 'ready' && !i.has_trajectory)
+    .map((i) => i.dir),
+)
 
 const totalUploadBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.size, 0))
 const uploadedBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.loaded, 0))
@@ -119,6 +129,7 @@ const REC_STATE_BADGE: Record<LocalRecordingItem['state'], ['good' | 'warn' | 'c
   copying: ['warn', '拷贝中'],
   incomplete: ['crit', '不完整'],
   importing: ['accent', '导入中'],
+  solving: ['accent', '解算中'],
   imported: ['muted', '已入库'],
 }
 
@@ -140,11 +151,42 @@ function fmtTime(iso: string | null | undefined): string {
   return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 19)
 }
 
+function fmtElapsed(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const ms = Date.now() - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  const totalSec = Math.floor(ms / 1000)
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`
+}
+
+function stopVioPolling() {
+  if (vioPollTimer) {
+    clearInterval(vioPollTimer)
+    vioPollTimer = null
+  }
+}
+
+function syncVioPolling() {
+  const hasSolving = (localRec.value?.items ?? []).some((i) => i.state === 'solving')
+  if (props.open && !job.value && mode.value === 'umi_server' && hasSolving) {
+    if (!vioPollTimer) {
+      vioPollTimer = setInterval(() => {
+        fetchLocalRecordings(true)
+      }, 4000)
+    }
+  } else {
+    stopVioPolling()
+  }
+}
+
 function stopPolling() {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  stopVioPolling()
 }
 
 function startPolling(id: number) {
@@ -168,7 +210,12 @@ async function fetchDatasetOptions() {
   try {
     const opts = await importsApi.getDatasetOptions(sceneId.value ? { scene_id: sceneId.value } : undefined)
     datasetOpts.value = Array.isArray(opts) ? opts : []
-    if (datasetMode.value === 'existing') {
+    if (datasetOpts.value.length === 0) {
+      datasetId.value = undefined
+      if (datasetMode.value === 'existing') {
+        datasetMode.value = 'new'
+      }
+    } else if (datasetMode.value === 'existing') {
       if (!datasetOpts.value.some((d) => d.id === datasetId.value)) {
         datasetId.value = datasetOpts.value[0]?.id
       }
@@ -181,8 +228,8 @@ async function fetchDatasetOptions() {
   }
 }
 
-async function fetchLocalRecordings() {
-  localRecLoading.value = true
+async function fetchLocalRecordings(silent = false) {
+  if (!silent) localRecLoading.value = true
   try {
     const res = await importsApi.getLocalRecordings()
     localRec.value = res
@@ -191,10 +238,63 @@ async function fetchLocalRecordings() {
     }
     const readySet = new Set(res.items.filter((i) => i.state === 'ready').map((i) => i.dir))
     selectedDirs.value = selectedDirs.value.filter((d) => readySet.has(d))
+    syncVioPolling()
   } catch (err: any) {
-    toast(err?.message || '获取服务器目录录制失败', { type: 'warn' })
+    if (!silent) toast(err?.message || '获取服务器目录录制失败', { type: 'warn' })
   } finally {
-    localRecLoading.value = false
+    if (!silent) localRecLoading.value = false
+  }
+}
+
+async function runVio(dirs: string[], force = false) {
+  if (!dirs.length || !mayOperate.value) return
+  if (force) {
+    const ok = await confirmDlg({
+      title: '重新解算位姿？',
+      msg: `「${dirs[0]}」已有轨迹数据，重新解算会覆盖原轨迹且每只手需耗时数分钟，是否继续？`,
+      ok: '确认重算',
+    })
+    if (!ok) return
+  }
+  const isBatch = dirs.length > 1
+  if (isBatch) vioBatchBusy.value = true
+  dirs.forEach((d) => { vioBusyDirs[d] = true })
+  try {
+    const res = await importsApi.runLocalVio(dirs, force)
+    const q = res.queued?.length ?? 0
+    const s = res.skipped?.length ?? 0
+    if (q > 0) {
+      toast(`已提交 ${q} 条录制进入位姿解算队列${s ? `（跳过 ${s} 条已有轨迹）` : ''}`)
+    } else if (s > 0) {
+      toast('所选录制均已有轨迹，无需重复解算', { type: 'warn' })
+    }
+    await fetchLocalRecordings(true)
+  } catch (err: any) {
+    toast(err?.message || '提交位姿解算失败', { type: 'crit' })
+  } finally {
+    if (isBatch) vioBatchBusy.value = false
+    dirs.forEach((d) => { delete vioBusyDirs[d] })
+  }
+}
+
+async function cancelVio(dirs: string[]) {
+  if (!dirs.length || !mayOperate.value) return
+  const ok = await confirmDlg({
+    title: '取消位姿解算？',
+    msg: '取消后正在运行的算法进程会在数秒内停止，已解算完成的单手轨迹会保留。',
+    ok: '确认取消',
+    danger: true,
+  })
+  if (!ok) return
+  dirs.forEach((d) => { vioBusyDirs[d] = true })
+  try {
+    await importsApi.cancelLocalVio(dirs)
+    toast('已发送取消位姿解算指令')
+    await fetchLocalRecordings(true)
+  } catch (err: any) {
+    toast(err?.message || '取消位姿解算失败', { type: 'crit' })
+  } finally {
+    dirs.forEach((d) => { delete vioBusyDirs[d] })
   }
 }
 
@@ -271,6 +371,8 @@ watch(mode, () => {
   selectedDirs.value = []
   if (mode.value === 'umi_server' && props.open) {
     fetchLocalRecordings()
+  } else {
+    stopVioPolling()
   }
 })
 
@@ -344,16 +446,37 @@ function toggleRecordingDir(dir: string, checked: boolean) {
   }
 }
 
-const canCreate = computed(() => {
-  if (!mayOperate.value || submitting.value) return false
-  if (!sceneId.value) return false
-  if (datasetMode.value === 'existing' && !datasetId.value) return false
-  if (datasetMode.value === 'new' && !datasetName.value.trim()) return false
+const datasetReady = computed(() =>
+  datasetMode.value === 'existing' ? Boolean(datasetId.value) : Boolean(datasetName.value.trim()),
+)
+
+const step1Done = computed(() => Boolean(sceneId.value) && datasetReady.value)
+
+const step2Done = computed(() => {
   if (mode.value === 'umi_server') return selectedDirs.value.length > 0
   if (mode.value === 'umi_upload') {
     return pickedFiles.value.length > 0 && pickedFiles.value.some((f) => /(^|\/)meta_info\.json$/i.test(f.name))
   }
   return pickedFiles.value.length > 0
+})
+
+const missingHint = computed(() => {
+  if (!mayOperate.value) return '当前账号无导入权限'
+  if (!sceneId.value) return '步骤 1：请先选择所属场景'
+  if (!datasetReady.value) {
+    return datasetMode.value === 'existing' ? '步骤 1：请选择目标数据集，或切换到「新建草稿数据集」' : '步骤 1：请输入新建草稿数据集名称'
+  }
+  if (!step2Done.value) {
+    if (mode.value === 'umi_server') return '步骤 2：请勾选至少 1 条「可导入」状态的录制目录'
+    if (mode.value === 'umi_upload') return '步骤 2：请选择包含 meta_info.json 的 UMI 录制目录'
+    return '步骤 2：请选择至少 1 个视频文件'
+  }
+  return ''
+})
+
+const canCreate = computed(() => {
+  if (!mayOperate.value || submitting.value) return false
+  return step1Done.value && step2Done.value
 })
 
 async function runUploadPool(jobIdVal: number, targets: LocalFileItem[]) {
@@ -609,13 +732,13 @@ function openExistingJob(id: number) {
 }
 
 const recCols = [
-  { title: '选择', key: 'pick', width: 56, align: 'center' as const },
-  { title: '录制目录', key: 'dir', width: 165, align: 'center' as const, ellipsis: true },
-  { title: '状态', key: 'state', width: 92, align: 'center' as const },
-  { title: '设备 / 轨迹', key: 'devices', width: 145, align: 'center' as const, ellipsis: true },
-  { title: '时长', key: 'duration', width: 78, align: 'center' as const },
-  { title: '体量 / 文件', key: 'size', width: 118, align: 'center' as const },
-  { title: '说明 / 跳转', key: 'info', align: 'center' as const, ellipsis: true },
+  { title: '选择', key: 'pick', width: 52, align: 'center' as const },
+  { title: '录制目录', key: 'dir', width: 160, align: 'center' as const, ellipsis: true },
+  { title: '状态', key: 'state', width: 88, align: 'center' as const },
+  { title: '设备 / 位姿', key: 'devices', width: 138, align: 'center' as const, ellipsis: true },
+  { title: '时长', key: 'duration', width: 74, align: 'center' as const },
+  { title: '体量 / 文件', key: 'size', width: 110, align: 'center' as const },
+  { title: '说明 / 操作', key: 'info', align: 'center' as const },
 ]
 
 const itemCols = [
@@ -694,191 +817,314 @@ const itemCols = [
         </div>
 
         <a-form layout="vertical" class="imp-form">
-          <div class="imp-row">
-            <a-form-item label="所属场景" required style="flex:1">
-              <a-select
-                v-model:value="sceneId"
-                :options="sceneOpts"
-                placeholder="请选择场景"
-                show-search
-                option-filter-prop="label"
-              />
-            </a-form-item>
-            <a-form-item label="目标数据集" required style="flex:1.5">
-              <div class="row" style="gap:8px;margin-bottom:6px">
-                <a-radio-group v-model:value="datasetMode" size="small" button-style="solid">
-                  <a-radio-button value="existing">已有数据集</a-radio-button>
-                  <a-radio-button value="new">新建草稿数据集</a-radio-button>
-                </a-radio-group>
-              </div>
-              <a-select
-                v-if="datasetMode === 'existing'"
-                v-model:value="datasetId"
-                :loading="datasetLoading"
-                placeholder="选择该场景下的已有数据集"
-                show-search
-                option-filter-prop="label"
-                :options="datasetOpts.map((d) => ({ value: d.id, label: `${d.code} · ${d.name}` }))"
-              />
-              <a-input
-                v-else
-                v-model:value="datasetName"
-                placeholder="输入新草稿数据集名称（如：11 月 UMI 实采）"
-                :maxlength="80"
-              />
-            </a-form-item>
-          </div>
-
-          <!-- 模式 A：视频上传 -->
-          <template v-if="mode === 'video'">
-            <a-form-item label="选择视频文件（支持 mp4 / mov / mkv，单文件 ≤ 5 GB，最多 2000 个）" required>
-              <input
-                ref="videoInputRef"
-                type="file"
-                multiple
-                accept=".mp4,.mov,.mkv"
-                style="display:none"
-                @change="onPickVideoFiles"
-              />
-              <div class="imp-drop" @click="videoInputRef?.click()">
-                <AppIcon name="download" />
-                <div>点击选择视频文件（可多选，浏览器直传对象存储）</div>
-                <small class="muted">已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}</small>
-              </div>
-              <div v-if="pickedFiles.length" class="imp-file-list">
-                <div v-for="(f, idx) in pickedFiles" :key="f.name" class="imp-file-row">
-                  <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
-                  <span class="mono muted">{{ fmtBytes(f.size) }}</span>
-                  <a style="color:var(--crit)" @click="pickedFiles.splice(idx, 1)">移除</a>
-                </div>
-              </div>
-            </a-form-item>
-          </template>
-
-          <!-- 模式 B：UMI 原始目录上传 -->
-          <template v-else-if="mode === 'umi_upload'">
-            <a-form-item label="选择 UMI 原始录制目录（请勿打包成 zip，目录中需包含 meta_info.json）" required>
-              <input
-                ref="dirInputRef"
-                type="file"
-                webkitdirectory
-                directory
-                multiple
-                style="display:none"
-                @change="onPickUmiDir"
-              />
-              <div class="imp-drop" @click="dirInputRef?.click()">
-                <AppIcon name="layers" />
-                <div>点击选择 UMI 设备目录或其上一级录制目录</div>
-                <small class="muted">
-                  已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}（将保留相对路径直传）
-                </small>
-              </div>
-              <div v-if="pickedFiles.length" class="imp-file-list">
-                <div v-for="f in pickedFiles.slice(0, 40)" :key="f.name" class="imp-file-row">
-                  <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
-                  <span class="mono muted">{{ fmtBytes(f.size) }}</span>
-                </div>
-                <div v-if="pickedFiles.length > 40" class="muted" style="font-size:12px;padding:4px 8px">
-                  … 其余 {{ pickedFiles.length - 40 }} 个文件已略去预览
-                </div>
-              </div>
-            </a-form-item>
-          </template>
-
-          <!-- 模式 C：服务器目录导入（仅 UMI） -->
-          <template v-else>
-            <div class="imp-rec-bar">
+          <!-- 步骤 1：场景与目标数据集 -->
+          <div class="imp-step" :class="{ active: !step1Done, done: step1Done }">
+            <div class="imp-step-head">
               <div class="row" style="gap:8px;align-items:center">
-                <b>服务器目录中的 UMI 录制</b>
-                <span v-if="localRec" class="muted" style="font-size:12px">
-                  共 {{ localRec.total }} 条 · 文件静默 {{ localRec.stable_seconds }} 秒后视为拷贝完成 · 单次最多选 20 条
-                </span>
+                <span class="imp-step-num">{{ step1Done ? '✓' : '1' }}</span>
+                <b>选择场景与目标数据集</b>
               </div>
-              <div class="row" style="gap:8px">
-                <a-radio-group v-model:value="localRecFilter" size="small">
-                  <a-radio-button value="all">全部</a-radio-button>
-                  <a-radio-button value="ready">仅可导入</a-radio-button>
-                </a-radio-group>
-                <a-button size="small" :loading="localRecLoading" @click="fetchLocalRecordings">
-                  <AppIcon name="refresh" size="sm" />刷新目录
-                </a-button>
-              </div>
+              <span v-if="step1Done" class="imp-step-tag done">已完成</span>
+              <span v-else class="imp-step-tag active">请先完成此步</span>
             </div>
 
-            <a-table
-              size="small"
-              row-key="dir"
-              :loading="localRecLoading"
-              :columns="recCols"
-              :data-source="visibleLocalRecordings"
-              :pagination="{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
-            >
-              <template #bodyCell="{ column, record }">
-                <template v-if="column.key === 'pick'">
-                  <a-checkbox
-                    :disabled="record.state !== 'ready'"
-                    :checked="selectedDirs.includes(record.dir)"
-                    @change="(e: any) => toggleRecordingDir(record.dir, e.target.checked)"
-                  />
-                </template>
-                <template v-else-if="column.key === 'dir'">
-                  <div class="cell-main">
-                    <span class="mono" :title="record.dir">{{ record.dir }}</span>
-                    <small class="muted">{{ fmtTime(record.recorded_at) }}</small>
+            <div class="imp-row">
+              <a-form-item label="所属场景" required style="flex:1;margin-bottom:0" :class="{ 'imp-need': !sceneId }">
+                <a-select
+                  v-model:value="sceneId"
+                  :options="sceneOpts"
+                  placeholder="请选择场景"
+                  show-search
+                  option-filter-prop="label"
+                />
+              </a-form-item>
+
+              <a-form-item required style="flex:1.6;margin-bottom:0" :class="{ 'imp-need': Boolean(sceneId) && !datasetReady }">
+                <template #label>
+                  <div class="imp-ds-label">
+                    <span>目标数据集</span>
+                    <a-radio-group v-model:value="datasetMode" size="small" button-style="solid" class="imp-ds-switch">
+                      <a-radio-button value="existing" :disabled="!datasetOpts.length">
+                        已有数据集{{ datasetOpts.length ? ` (${datasetOpts.length})` : '' }}
+                      </a-radio-button>
+                      <a-radio-button value="new">新建草稿数据集</a-radio-button>
+                    </a-radio-group>
                   </div>
                 </template>
-                <template v-else-if="column.key === 'state'">
-                  <StatusBadge
-                    :kind="REC_STATE_BADGE[record.state as LocalRecordingItem['state']][0]"
-                    :text="record.state_label || REC_STATE_BADGE[record.state as LocalRecordingItem['state']][1]"
+                <a-select
+                  v-if="datasetMode === 'existing'"
+                  v-model:value="datasetId"
+                  :loading="datasetLoading"
+                  placeholder="选择该场景下的已有数据集"
+                  show-search
+                  option-filter-prop="label"
+                  :options="datasetOpts.map((d) => ({ value: d.id, label: `${d.code} · ${d.name}` }))"
+                />
+                <a-input
+                  v-else
+                  v-model:value="datasetName"
+                  placeholder="输入新草稿数据集名称（如：12 月 UMI 实采）"
+                  :maxlength="80"
+                  allow-clear
+                />
+              </a-form-item>
+            </div>
+          </div>
+
+          <!-- 步骤 2：选择要导入的数据（完成步骤 1 后解锁并高亮） -->
+          <div class="imp-step" :class="{ locked: !step1Done, active: step1Done && !step2Done, done: step1Done && step2Done }">
+            <div class="imp-step-head">
+              <div class="row" style="gap:8px;align-items:center">
+                <span class="imp-step-num">{{ step1Done && step2Done ? '✓' : '2' }}</span>
+                <b>
+                  {{ mode === 'umi_server' ? '勾选服务器录制目录' : mode === 'umi_upload' ? '选择 UMI 原始目录' : '选择视频文件' }}
+                </b>
+              </div>
+              <span v-if="!step1Done" class="imp-step-tag locked">请先完成步骤 1</span>
+              <span v-else-if="step2Done" class="imp-step-tag done">
+                已选 {{ mode === 'umi_server' ? `${selectedDirs.length} 条` : `${pickedFiles.length} 个文件` }}
+              </span>
+              <span v-else class="imp-step-tag active">待选择</span>
+            </div>
+
+            <div class="imp-step-body">
+              <!-- 模式 A：视频上传 -->
+              <template v-if="mode === 'video'">
+                <a-form-item label="支持 mp4 / mov / mkv，单文件 ≤ 5 GB，最多 2000 个" style="margin-bottom:0">
+                  <input
+                    ref="videoInputRef"
+                    type="file"
+                    multiple
+                    accept=".mp4,.mov,.mkv"
+                    style="display:none"
+                    @change="onPickVideoFiles"
                   />
-                </template>
-                <template v-else-if="column.key === 'devices'">
-                  <span
-                    class="cell-ellipsis"
-                    :title="record.devices?.map((d: any) => `${d.side === 'left' ? '左' : d.side === 'right' ? '右' : d.side}:${d.sn || d.dir}`).join(' / ')"
-                  >
-                    {{ record.devices?.length || 0 }} 台{{ record.has_trajectory ? ' · 含轨迹' : '' }}
+                  <div class="imp-drop" @click="videoInputRef?.click()">
+                    <AppIcon name="download" />
+                    <div>点击选择视频文件（可多选，浏览器直传对象存储）</div>
+                    <small class="muted">已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}</small>
+                  </div>
+                  <div v-if="pickedFiles.length" class="imp-file-list">
+                    <div v-for="(f, idx) in pickedFiles" :key="f.name" class="imp-file-row">
+                      <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
+                      <span class="mono muted">{{ fmtBytes(f.size) }}</span>
+                      <a style="color:var(--crit)" @click="pickedFiles.splice(idx, 1)">移除</a>
+                    </div>
+                  </div>
+                </a-form-item>
+              </template>
+
+              <!-- 模式 B：UMI 原始目录上传 -->
+              <template v-else-if="mode === 'umi_upload'">
+                <a-form-item label="请勿打包成 zip，目录中需包含 meta_info.json" style="margin-bottom:0">
+                  <input
+                    ref="dirInputRef"
+                    type="file"
+                    webkitdirectory
+                    directory
+                    multiple
+                    style="display:none"
+                    @change="onPickUmiDir"
+                  />
+                  <div class="imp-drop" @click="dirInputRef?.click()">
+                    <AppIcon name="layers" />
+                    <div>点击选择 UMI 设备目录或其上一级录制目录</div>
+                    <small class="muted">
+                      已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}（将保留相对路径直传）
+                    </small>
+                  </div>
+                  <div v-if="pickedFiles.length" class="imp-file-list">
+                    <div v-for="f in pickedFiles.slice(0, 40)" :key="f.name" class="imp-file-row">
+                      <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
+                      <span class="mono muted">{{ fmtBytes(f.size) }}</span>
+                    </div>
+                    <div v-if="pickedFiles.length > 40" class="muted" style="font-size:12px;padding:4px 8px">
+                      … 其余 {{ pickedFiles.length - 40 }} 个文件已略去预览
+                    </div>
+                  </div>
+                </a-form-item>
+              </template>
+
+              <!-- 模式 C：服务器目录导入（仅 UMI） -->
+              <template v-else>
+                <div class="imp-rec-bar">
+                  <span v-if="localRec" class="muted" style="font-size:12px">
+                    共 {{ localRec.total }} 条 · 文件静默 {{ localRec.stable_seconds }} 秒后视为拷贝完成 · 单次最多选 20 条
                   </span>
-                </template>
-                <template v-else-if="column.key === 'duration'">
-                  <span class="mono">{{ record.duration_s !== null && record.duration_s !== undefined ? `${record.duration_s.toFixed(1)} s` : '—' }}</span>
-                </template>
-                <template v-else-if="column.key === 'size'">
-                  <span class="mono muted">{{ fmtBytes(record.size_bytes) }} / {{ record.file_count }}</span>
-                </template>
-                <template v-else-if="column.key === 'info'">
-                  <template v-if="record.state === 'importing' && record.import_job_id">
-                    <a @click="openExistingJob(record.import_job_id)">查看导入 #{{ record.import_job_id }}</a>
+                  <span v-else />
+                  <div class="row" style="gap:8px;flex-wrap:wrap">
+                    <a-button
+                      v-if="vioEnabled && noTrajReadyDirs.length"
+                      size="small"
+                      type="primary"
+                      ghost
+                      :loading="vioBatchBusy"
+                      :disabled="!mayOperate"
+                      @click="runVio(noTrajReadyDirs)"
+                    >
+                      <AppIcon name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
+                    </a-button>
+                    <a-radio-group v-model:value="localRecFilter" size="small">
+                      <a-radio-button value="all">全部</a-radio-button>
+                      <a-radio-button value="ready">仅可导入</a-radio-button>
+                    </a-radio-group>
+                    <a-button size="small" :loading="localRecLoading" @click="() => fetchLocalRecordings()">
+                      <AppIcon name="refresh" size="sm" />刷新目录
+                    </a-button>
+                  </div>
+                </div>
+
+                <a-table
+                  size="small"
+                  row-key="dir"
+                  :loading="localRecLoading"
+                  :columns="recCols"
+                  :data-source="visibleLocalRecordings"
+                  :pagination="{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
+                >
+                  <template #bodyCell="{ column, record }">
+                    <template v-if="column.key === 'pick'">
+                      <a-checkbox
+                        :disabled="record.state !== 'ready'"
+                        :checked="selectedDirs.includes(record.dir)"
+                        @change="(e: any) => toggleRecordingDir(record.dir, e.target.checked)"
+                      />
+                    </template>
+                    <template v-else-if="column.key === 'dir'">
+                      <div class="cell-main">
+                        <span class="mono" :title="record.dir">{{ record.dir }}</span>
+                        <small class="muted">{{ fmtTime(record.recorded_at) }}</small>
+                      </div>
+                    </template>
+                    <template v-else-if="column.key === 'state'">
+                      <StatusBadge
+                        :kind="(REC_STATE_BADGE[record.state as LocalRecordingItem['state']] || ['muted', record.state])[0]"
+                        :text="record.state_label || REC_STATE_BADGE[record.state as LocalRecordingItem['state']]?.[1] || record.state"
+                      />
+                    </template>
+                    <template v-else-if="column.key === 'devices'">
+                      <span
+                        class="cell-ellipsis"
+                        :title="record.devices?.map((d: any) => `${d.side === 'left' ? '左' : d.side === 'right' ? '右' : d.side}:${d.sn || d.dir}`).join(' / ')"
+                      >
+                        {{ record.devices?.length || 0 }} 台 ·
+                        <span :style="{ color: record.has_trajectory ? '#3dbb80' : '#ffc15c' }">
+                          {{ record.has_trajectory ? '含位姿' : '无位姿' }}
+                        </span>
+                      </span>
+                    </template>
+                    <template v-else-if="column.key === 'duration'">
+                      <span class="mono">{{ record.duration_s !== null && record.duration_s !== undefined ? `${record.duration_s.toFixed(1)} s` : '—' }}</span>
+                    </template>
+                    <template v-else-if="column.key === 'size'">
+                      <span class="mono muted">{{ fmtBytes(record.size_bytes) }} / {{ record.file_count }}</span>
+                    </template>
+                    <template v-else-if="column.key === 'info'">
+                      <template v-if="record.state === 'solving'">
+                        <div class="imp-vio-box">
+                          <div class="imp-vio-top">
+                            <span class="imp-vio-txt" :title="record.vio?.progress_text || '位姿解算中'">
+                              {{ record.vio?.progress_text || (record.vio?.state === 'queued' ? '排队中' : '解算中') }}
+                              <template v-if="record.vio?.started_at"> · {{ fmtElapsed(record.vio.started_at) }}</template>
+                            </span>
+                            <a-button
+                              size="small"
+                              type="link"
+                              danger
+                              style="padding:0 2px;height:auto;font-size:12px"
+                              :loading="Boolean(vioBusyDirs[record.dir])"
+                              :disabled="!mayOperate"
+                              @click="cancelVio([record.dir])"
+                            >
+                              取消
+                            </a-button>
+                          </div>
+                          <a-progress
+                            :percent="record.vio?.progress ?? 0"
+                            size="small"
+                            status="active"
+                            :stroke-width="5"
+                          />
+                        </div>
+                      </template>
+                      <template v-else-if="record.state === 'importing' && record.import_job_id">
+                        <a @click="openExistingJob(record.import_job_id)">查看导入 #{{ record.import_job_id }}</a>
+                      </template>
+                      <template v-else-if="record.state === 'imported' && record.episode_ids?.length">
+                        <a @click="jumpEpisode(record.episode_ids[0])">查看数据 #{{ record.episode_ids[0] }}</a>
+                      </template>
+                      <template v-else-if="record.state === 'copying'">
+                        <span class="muted">文件拷贝中，请稍后刷新</span>
+                      </template>
+                      <template v-else-if="record.state === 'ready' && !record.has_trajectory">
+                        <div class="imp-vio-row">
+                          <span
+                            v-if="record.vio && (record.vio.state === 'failed' || record.vio.state === 'timeout')"
+                            class="cell-ellipsis"
+                            style="color:var(--crit);font-size:12px;max-width:130px"
+                            :title="record.vio.error_msg || '位姿解算失败'"
+                          >
+                            {{ record.vio.state === 'timeout' ? '解算超时' : '解算失败' }}
+                          </span>
+                          <span v-else-if="!vioEnabled && record.messages?.length" class="cell-ellipsis" style="color:#ffc15c" :title="record.messages.join('；')">
+                            {{ record.messages.join('；') }}
+                          </span>
+                          <a-button
+                            v-if="vioEnabled"
+                            size="small"
+                            type="primary"
+                            ghost
+                            :loading="Boolean(vioBusyDirs[record.dir])"
+                            :disabled="!mayOperate"
+                            @click="runVio([record.dir])"
+                          >
+                            <AppIcon name="bolt" size="sm" />
+                            {{ record.vio && (record.vio.state === 'failed' || record.vio.state === 'timeout') ? '重试解算' : '解算位姿' }}
+                          </a-button>
+                        </div>
+                      </template>
+                      <template v-else-if="record.state === 'ready' && record.has_trajectory">
+                        <div class="imp-vio-row">
+                          <span class="muted" style="font-size:12px">可勾选导入</span>
+                          <a-button
+                            v-if="vioEnabled"
+                            size="small"
+                            type="link"
+                            style="padding:0 4px;height:auto;font-size:12px"
+                            :loading="Boolean(vioBusyDirs[record.dir])"
+                            :disabled="!mayOperate"
+                            @click="runVio([record.dir], true)"
+                          >
+                            重算
+                          </a-button>
+                        </div>
+                      </template>
+                      <template v-else-if="record.messages?.length">
+                        <span class="cell-ellipsis" style="color:var(--crit)" :title="record.messages.join('；')">
+                          {{ record.messages.join('；') }}
+                        </span>
+                      </template>
+                      <span v-else class="muted">—</span>
+                    </template>
                   </template>
-                  <template v-else-if="record.state === 'imported' && record.episode_ids?.length">
-                    <a @click="jumpEpisode(record.episode_ids[0])">查看数据 #{{ record.episode_ids[0] }}</a>
+                  <template #emptyText>
+                    <EmptyState icon="drive" title="服务器目录暂无录制" desc="将 UMI 存储卡内容拷贝至服务器指定目录后点击刷新" />
                   </template>
-                  <template v-else-if="record.state === 'copying'">
-                    <span class="muted">文件拷贝中，请稍后刷新</span>
-                  </template>
-                  <template v-else-if="record.messages?.length">
-                    <span class="cell-ellipsis" style="color:var(--crit)" :title="record.messages.join('；')">
-                      {{ record.messages.join('；') }}
-                    </span>
-                  </template>
-                  <span v-else class="muted">可勾选导入</span>
-                </template>
+                </a-table>
               </template>
-              <template #emptyText>
-                <EmptyState icon="drive" title="服务器目录暂无录制" desc="将 UMI 存储卡内容拷贝至服务器指定目录后点击刷新" />
-              </template>
-            </a-table>
-          </template>
+            </div>
+          </div>
         </a-form>
 
         <div class="imp-footer">
-          <span v-if="mode === 'umi_server'" class="muted" style="font-size:12px">
-            已勾选 {{ selectedDirs.length }} 条录制（校验含六路视频转码，无需浏览器上传）
+          <span v-if="missingHint" class="imp-missing-hint">
+            <AppIcon name="alert" size="sm" />{{ missingHint }}
+          </span>
+          <span v-else-if="mode === 'umi_server'" class="muted" style="font-size:12px">
+            已就绪 · 勾选 {{ selectedDirs.length }} 条录制（校验含六路视频转码，无需浏览器上传）
           </span>
           <span v-else class="muted" style="font-size:12px">
-            文件将由浏览器直传对象存储，完成后自动进入后台校验
+            已就绪 · 文件将由浏览器直传对象存储并自动校验
           </span>
           <div class="row" style="gap:8px">
             <a-button @click="emit('close')">取消</a-button>
@@ -1114,10 +1360,111 @@ const itemCols = [
 .imp-mode-bar {
   margin-bottom: 14px;
 }
+.imp-step {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(13, 27, 46, 0.55);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  transition: border-color 0.2s, box-shadow 0.2s, opacity 0.2s;
+}
+.imp-step.active {
+  border-color: rgba(46, 211, 230, 0.72);
+  box-shadow: 0 0 0 1px rgba(46, 211, 230, 0.22), 0 0 18px rgba(46, 211, 230, 0.08);
+  background: rgba(15, 34, 58, 0.78);
+}
+.imp-step.done {
+  border-color: rgba(61, 187, 128, 0.35);
+}
+.imp-step.locked .imp-step-body {
+  opacity: 0.42;
+  pointer-events: none;
+  user-select: none;
+}
+.imp-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.imp-step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 11.5px var(--font-mono);
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--muted);
+  flex: none;
+}
+.imp-step.active .imp-step-num {
+  background: var(--cyan);
+  color: #061322;
+}
+.imp-step.done .imp-step-num {
+  background: #3dbb80;
+  color: #061322;
+}
+.imp-step-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.imp-step-tag.active {
+  background: rgba(46, 211, 230, 0.16);
+  color: var(--cyan);
+  border: 1px solid rgba(46, 211, 230, 0.35);
+}
+.imp-step-tag.done {
+  background: rgba(61, 187, 128, 0.15);
+  color: #3dbb80;
+  border: 1px solid rgba(61, 187, 128, 0.3);
+}
+.imp-step-tag.locked {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--muted);
+}
 .imp-row {
   display: flex;
   gap: 14px;
-  align-items: flex-start;
+  align-items: flex-end;
+}
+.imp-row :deep(.ant-form-item-label) {
+  padding-bottom: 6px;
+}
+.imp-row :deep(.ant-form-item-label > label) {
+  width: 100%;
+}
+.imp-ds-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.imp-ds-switch :deep(.ant-radio-button-wrapper) {
+  height: 22px;
+  line-height: 20px;
+  font-size: 11.5px;
+  padding: 0 8px;
+}
+.imp-need :deep(.ant-input),
+.imp-need :deep(.ant-input-affix-wrapper),
+.imp-need :deep(.ant-select-selector) {
+  border-color: var(--cyan) !important;
+  box-shadow: 0 0 0 2px rgba(46, 211, 230, 0.18) !important;
+}
+.imp-missing-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #ffc15c;
 }
 .imp-drop {
   border: 1px dashed rgba(46, 211, 230, 0.42);
@@ -1235,5 +1582,35 @@ const itemCols = [
   padding-top: 12px;
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
+}
+.imp-vio-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+  text-align: left;
+}
+.imp-vio-box :deep(.ant-progress) {
+  margin-bottom: 0;
+}
+.imp-vio-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.imp-vio-txt {
+  color: var(--cyan);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.imp-vio-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 </style>
