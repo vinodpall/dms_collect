@@ -95,13 +95,21 @@ watch(activeTab, (tab) => {
   }
 })
 
+const claimingId = ref<number | null>(null)
+
 async function doClaim(x?: Clip) {
-  busy.value = true
+  if (x) claimingId.value = x.numericId
+  else busy.value = true
   try {
     const payload = x ? { ids: [x.numericId] } : { count: claimN.value }
     const res = await rv.claim(payload)
     if (!res.claimed.length) {
       toast('待审池中没有可领取的数据（自动跳过本人标注）', { type: 'warn' })
+      return
+    }
+    if (x) {
+      toast(`已领取 ${x.id}，已加入「我的审核」`)
+      await loadList(false)
       return
     }
     toast(`已领取 ${res.claimed.length} 条待审数据`)
@@ -112,7 +120,8 @@ async function doClaim(x?: Clip) {
   } catch (err: any) {
     toast(err?.message || '领取失败', { type: 'crit' })
   } finally {
-    busy.value = false
+    if (x) claimingId.value = null
+    else busy.value = false
   }
 }
 
@@ -455,6 +464,22 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             <a-button size="small" type="primary" :loading="busy" :disabled="!rv.items.length || !canReview" title="按加急优先、时限从近到远领取" @click="doClaim()">批量领取</a-button>
           </div>
         </template>
+        <template #action="{ clip: c }">
+          <a-tooltip v-if="view === 'pool'" title="领取此条">
+            <a-button
+              size="small"
+              type="primary"
+              ghost
+              class="claim-ico-btn"
+              aria-label="领取此条"
+              :loading="claimingId === c.numericId"
+              :disabled="!canReview || busy"
+              @click.stop="doClaim(c)"
+            >
+              <AppIcon v-if="claimingId !== c.numericId" name="download" size="sm" />
+            </a-button>
+          </a-tooltip>
+        </template>
         <template #meta="{ clip: c }">
           <span v-if="c.status === 'submitted'" class="row" style="gap:6px;font-size:11.5px">
             <span class="tag" :class="c.prio === 'urgent' ? 'crit' : ''" style="font-size:11px">{{ c.prio === 'urgent' ? '加急' : '普通' }}</span>
@@ -483,11 +508,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             <a-button v-if="reviewable" size="small" :loading="busy" @click="doRelease">放回待审池</a-button>
           </div>
 
-          <div v-if="inPool" class="callout info">
-            <AppIcon name="inbox" /><span class="grow">该数据在待审池中，领取后才能审核</span>
-            <a-button size="small" type="primary" :loading="busy" :disabled="!canReview" @click="doClaim(clip)">领取此条</a-button>
-          </div>
-          <div v-else-if="clip.status === 'submitted' && !reviewable && clip.reviewer" class="callout">
+          <div v-if="!inPool && clip.status === 'submitted' && !reviewable && clip.reviewer" class="callout">
             <AppIcon name="user" /><span>已由 {{ clip.reviewer }} 领取审核，当前只读</span>
           </div>
           <div v-if="clip.submitNote" class="callout"><AppIcon name="info" /><span><b>标注员说明：</b>{{ clip.submitNote }}</span></div>
@@ -552,8 +573,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             </tbody>
           </table>
 
-          <div class="actbar">
-            <span class="muted grow" style="font-size:12px"><kbd>Space</kbd> 播放　<kbd>←</kbd><kbd>→</kbd> 0.1s　<kbd>T</kbd> 标记问题</span>
+          <div v-if="!inPool" class="actbar">
             <template v-if="reviewable">
               <a-button danger @click="openDecision('redo')">退回重做</a-button>
               <a-button danger @click="openDecision('reject')">驳回</a-button>
@@ -566,7 +586,6 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
                 <AppIcon name="check" size="sm" />{{ edits.length ? '修改后通过' : '通过' }}
               </a-button>
             </template>
-            <a-button v-else-if="inPool" type="primary" :loading="busy" :disabled="!canReview" @click="doClaim(clip)">领取此条</a-button>
             <span v-else-if="clip.status === 'approved'" style="color:var(--good-solid);font-weight:600;display:flex;align-items:center;gap:4px"><AppIcon name="check" size="sm" />{{ clip.statusLabel || '已通过并归档' }}</span>
             <span v-else-if="clip.status === 'rejected'" class="muted" style="font-size:12px">已驳回给标注员修改</span>
           </div>
@@ -662,21 +681,50 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
   </template>
 
   <!-- 标记问题弹窗 -->
-  <a-modal v-model:open="issueModal.open" title="标记问题" centered ok-text="确认标记" cancel-text="取消" :confirm-loading="issueModal.saving" @ok="saveIssue">
+  <a-modal v-model:open="issueModal.open" title="标记问题" width="580px" centered ok-text="确认标记" cancel-text="取消" :confirm-loading="issueModal.saving" @ok="saveIssue">
     <a-form layout="vertical">
       <a-form-item label="切片"><a-input :value="issueModal.seg ? `${issueModal.seg.n} (${issueModal.seg.s}s ~ ${issueModal.seg.e}s)` : ''" disabled /></a-form-item>
-      <div class="row" style="gap:12px">
-        <a-form-item label="问题类型" style="flex:1"><a-select v-model:value="issueModal.kind" :options="KIND_OPTS" /></a-form-item>
-        <a-form-item label="严重度" style="flex:1">
-          <a-radio-group v-model:value="issueModal.severity" button-style="solid">
-            <a-radio-button value="fatal">致命</a-radio-button>
-            <a-radio-button value="normal">一般</a-radio-button>
-            <a-radio-button value="suggest">建议</a-radio-button>
-          </a-radio-group>
+      <div class="iss-grid">
+        <a-form-item label="问题类型" style="margin-bottom:0">
+          <a-select v-model:value="issueModal.kind" style="width:100%" :options="KIND_OPTS" />
+        </a-form-item>
+        <a-form-item label="严重度" style="margin-bottom:0">
+          <div class="sev-group" role="radiogroup" aria-label="严重度">
+            <button
+              type="button"
+              class="sev-btn fatal"
+              :class="{ active: issueModal.severity === 'fatal' }"
+              @click="issueModal.severity = 'fatal'"
+            >
+              <i class="sev-dot" />致命
+            </button>
+            <button
+              type="button"
+              class="sev-btn normal"
+              :class="{ active: issueModal.severity === 'normal' }"
+              @click="issueModal.severity = 'normal'"
+            >
+              <i class="sev-dot" />一般
+            </button>
+            <button
+              type="button"
+              class="sev-btn suggest"
+              :class="{ active: issueModal.severity === 'suggest' }"
+              @click="issueModal.severity = 'suggest'"
+            >
+              <i class="sev-dot" />建议
+            </button>
+          </div>
+          <div class="sev-hint" :class="issueModal.severity">
+            <template v-if="issueModal.severity === 'fatal'">数据不可用（标签错误、漏关键动作），需修正或驳回</template>
+            <template v-else-if="issueModal.severity === 'normal'">存在明显偏差，需要修改切片后再通过</template>
+            <template v-else>优化建议，不影响本条审核通过</template>
+          </div>
         </a-form-item>
       </div>
-      <a-form-item label="说明" required><a-textarea v-model:value="issueModal.desc" :rows="3" placeholder="如：结束时间偏早，需覆盖至开始充气前" :maxlength="200" show-count /></a-form-item>
-      <div class="muted" style="font-size:12px">致命：数据不可用（标签错、漏关键动作）；一般：需修改；建议：不影响通过</div>
+      <a-form-item label="说明" required style="margin-top:14px;margin-bottom:0">
+        <a-textarea v-model:value="issueModal.desc" :rows="3" placeholder="如：结束时间偏早，需覆盖至开始充气前" :maxlength="200" show-count />
+      </a-form-item>
     </a-form>
   </a-modal>
 
@@ -744,6 +792,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .claim :deep(.ant-select-selection-item) { line-height: 26px !important; }
 .claim .grow { flex: 1; min-width: 0; }
 .claim .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.claim-ico-btn { flex: none; width: 24px !important; min-width: 24px !important; height: 24px !important; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
 .stat-grid { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 16px; align-items: start; }
 .stat-grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: start; }
 .pad { padding: 14px 16px; }
@@ -755,7 +804,22 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .bar-row .bt i.good { background: var(--good-solid); }
 .bar-row .bt i.warn { background: var(--warn-solid); }
 .bar-row .bt i.crit { background: var(--crit-solid); }
-.actbar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 12px 0 2px; margin-top: 4px; border-top: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+.actbar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 12px; margin-top: auto; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.iss-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: start; }
+.sev-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sev-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--muted); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all .15s ease; }
+.sev-btn:hover { color: var(--text); border-color: rgba(148, 163, 184, 0.45); }
+.sev-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.sev-btn.fatal .sev-dot { background: #ef4444; }
+.sev-btn.normal .sev-dot { background: #f59e0b; }
+.sev-btn.suggest .sev-dot { background: #2ed3e6; }
+.sev-btn.fatal.active { background: rgba(239, 68, 68, 0.16); border-color: #ef4444; color: #fca5a5; font-weight: 600; box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25); }
+.sev-btn.normal.active { background: rgba(245, 158, 11, 0.16); border-color: #f59e0b; color: #fcd34d; font-weight: 600; box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25); }
+.sev-btn.suggest.active { background: rgba(46, 211, 230, 0.16); border-color: #2ed3e6; color: #67e8f9; font-weight: 600; box-shadow: 0 0 0 1px rgba(46, 211, 230, 0.25); }
+.sev-hint { margin-top: 6px; font-size: 11.5px; line-height: 1.45; }
+.sev-hint.fatal { color: #fca5a5; }
+.sev-hint.normal { color: #fcd34d; }
+.sev-hint.suggest { color: #67e8f9; }
 kbd { font: 11px var(--font-mono); padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface-2); }
 .score-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
 .score-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

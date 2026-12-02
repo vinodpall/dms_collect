@@ -37,15 +37,27 @@ const emit = defineEmits<{ pick: [id: number]; 'update:filter': [v: string] }>()
         <a-spin size="small" style="margin-right:6px" />加载中…
       </div>
       <template v-else-if="clips.length">
-        <button v-for="c in clips" :key="c.numericId" type="button" class="clip" :class="{ cur: cur === c.numericId }" @click="emit('pick', c.numericId)">
-          <span class="f" :title="c.file">{{ c.id }} · {{ c.file }}</span>
+        <div
+          v-for="c in clips"
+          :key="c.numericId"
+          role="button"
+          tabindex="0"
+          class="clip"
+          :class="{ cur: cur === c.numericId }"
+          @click="emit('pick', c.numericId)"
+          @keydown.enter.prevent="emit('pick', c.numericId)"
+        >
+          <div class="clip-top">
+            <span class="f" :title="c.file">{{ c.id }} · {{ c.file }}</span>
+            <slot name="action" :clip="c" />
+          </div>
           <span class="row between">
             <span class="muted" style="font-size:12px">{{ c.sceneName || c.scen || '—' }} · {{ c.dur ? c.dur.toFixed(1) + 's' : '—' }} · {{ c.batch || '—' }}</span>
             <StatusBadge :kind="(CLIP_ST[c.status]?.[0] || 'info') as BadgeKind" :text="c.statusLabel || CLIP_ST[c.status]?.[1] || c.status" />
           </span>
           <slot name="meta" :clip="c" />
           <span v-if="c.status === 'rejected' && c.rejectReason" class="rj">驳回：{{ c.rejectReason }}</span>
-        </button>
+        </div>
       </template>
       <EmptyState v-else icon="inbox" title="没有数据" :desc="emptyDesc" />
     </div>
@@ -60,5 +72,8 @@ const emit = defineEmits<{ pick: [id: number]; 'update:filter': [v: string] }>()
 .filter-tab .lbl { font-size: 11.5px; }
 .filter-tab .num-badge { font: 600 11px var(--font-mono); opacity: .75; }
 .cbody { overflow: auto; flex: 1; max-height: 820px; }
+.clip { cursor: pointer; }
+.clip-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.clip-top .f { flex: 1; min-width: 0; }
 .rj { font-size: 12px; color: var(--crit); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
