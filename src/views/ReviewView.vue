@@ -437,8 +437,6 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
         <button v-if="session.isAdmin" type="button" role="tab" :aria-selected="activeTab === 'approved'" @click="activeTab = 'approved'"><span>全部已审</span></button>
         <button type="button" role="tab" :aria-selected="activeTab === 'stats'" @click="activeTab = 'stats'"><span>质量统计</span></button>
       </div>
-      <a-button size="small" @click="router.push({ name: 'dict' })"><AppIcon name="layers" size="sm" />标注字典 <span class="mono muted" style="margin-left:4px">{{ dict.version }}</span></a-button>
-      <a-button v-if="activeTab === 'review'" size="small" @click="shortcutGuideOpen = true"><AppIcon name="kbd" size="sm" />快捷键</a-button>
     </div>
   </PageHead>
 
@@ -603,13 +601,12 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 
   <!-- TAB 3: 质量统计（对接 GET /review/stats & GET/PUT /review/settings/sample-ratio） -->
   <template v-else>
-    <div class="row between" style="margin-bottom:12px">
+    <div class="row" style="margin-bottom:14px">
       <div class="seg" role="group" aria-label="统计周期">
         <button type="button" :aria-pressed="rv.statsRange === 'today'" @click="rv.fetchStats('today')">今天</button>
         <button type="button" :aria-pressed="rv.statsRange === '7d'" @click="rv.fetchStats('7d')">近 7 天</button>
         <button type="button" :aria-pressed="rv.statsRange === '30d'" @click="rv.fetchStats('30d')">近 30 天</button>
       </div>
-      <a-button size="small" :loading="rv.loadingStats" @click="rv.fetchStats(rv.statsRange)"><AppIcon name="refresh" size="sm" />刷新统计</a-button>
     </div>
 
     <a-spin :spinning="rv.loadingStats">
@@ -621,32 +618,38 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
       </div>
 
       <div class="stat-grid">
-        <div class="card pad">
-          <b>审核结论分布</b>
-          <div v-for="x in rv.stats?.decisions || []" :key="x.key" class="bar-row">
-            <span class="bl">{{ x.label }}</span>
-            <span class="bt"><i :class="VERDICT[x.key as Verdict]?.[0] || 'info'" :style="{ width: (x.count / maxVerdict) * 100 + '%' }" /></span>
-            <span class="num">{{ x.count }}</span>
+        <div class="card pad stat-card">
+          <div class="stat-card-title">审核结论分布</div>
+          <div class="stat-card-body">
+            <div v-for="x in rv.stats?.decisions || []" :key="x.key" class="bar-row">
+              <span class="bl">{{ x.label }}</span>
+              <span class="bt"><i :class="VERDICT[x.key as Verdict]?.[0] || 'info'" :style="{ width: (x.count / maxVerdict) * 100 + '%' }" /></span>
+              <span class="num">{{ x.count }}</span>
+            </div>
+            <div v-if="!rv.stats?.decisions?.length" class="stat-empty muted">暂无记录</div>
           </div>
-          <div v-if="!rv.stats?.decisions?.length" class="muted" style="margin-top:10px">暂无记录</div>
         </div>
 
-        <div class="card pad">
-          <b>常见驳回原因</b>
-          <div v-for="r in (rv.stats?.reasons || []).slice(0, 6)" :key="r.key" class="bar-row">
-            <span class="bl wide" :title="r.label">{{ r.label }}</span>
-            <span class="bt"><i class="warn" :style="{ width: (r.count / maxReason) * 100 + '%' }" /></span>
-            <span class="num">{{ r.count }}</span>
+        <div class="card pad stat-card">
+          <div class="stat-card-title">常见驳回原因</div>
+          <div class="stat-card-body">
+            <div v-for="r in (rv.stats?.reasons || []).slice(0, 6)" :key="r.key" class="bar-row">
+              <span class="bl wide" :title="r.label">{{ r.label }}</span>
+              <span class="bt"><i class="warn" :style="{ width: (r.count / maxReason) * 100 + '%' }" /></span>
+              <span class="num">{{ r.count }}</span>
+            </div>
+            <div v-if="!rv.stats?.reasons?.length" class="stat-empty muted">暂无驳回记录</div>
           </div>
-          <div v-if="!rv.stats?.reasons?.length" class="muted" style="margin-top:10px">暂无驳回记录</div>
         </div>
 
-        <div class="card pad">
-          <b>抽检比例配置</b>
-          <div class="muted" style="font-size:12px;margin:4px 0 10px;line-height:1.6">标注员提交后按比例随机抽中进入待审池，0% 全部免检，100% 为全检</div>
-          <div class="row" style="gap:8px">
-            <a-input-number v-model:value="rv.sampleRate" :min="0" :max="100" :step="10" addon-after="%" style="width:130px" :disabled="!canReview" aria-label="抽检比例" />
-            <a-button type="primary" size="small" :loading="savingRatio" :disabled="!canReview" @click="saveSampleRatio">保存</a-button>
+        <div class="card pad stat-card">
+          <div class="stat-card-title">抽检比例配置</div>
+          <div class="stat-card-body stat-ratio-body">
+            <div class="muted" style="font-size:12.5px;line-height:1.6">标注员提交后按比例随机抽中进入待审池，0% 全部免检，100% 为全检。</div>
+            <div class="row" style="gap:10px;margin-top:auto;padding-top:12px">
+              <a-input-number v-model:value="rv.sampleRate" :min="0" :max="100" :step="10" addon-after="%" style="width:140px" :disabled="!canReview" aria-label="抽检比例" />
+              <a-button type="primary" :loading="savingRatio" :disabled="!canReview" @click="saveSampleRatio">保存配置</a-button>
+            </div>
           </div>
         </div>
       </div>
@@ -800,9 +803,14 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .claim .grow { flex: 1; min-width: 0; }
 .claim .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .claim-ico-btn { flex: none; width: 24px !important; min-width: 24px !important; height: 24px !important; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
-.stat-grid { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 16px; align-items: start; }
-.stat-grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: start; }
-.pad { padding: 14px 16px; }
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.stat-grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: stretch; }
+.pad { padding: 16px 18px; }
+.stat-card { display: flex; flex-direction: column; min-height: 176px; }
+.stat-card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 10px; }
+.stat-card-body { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.stat-ratio-body { justify-content: space-between; }
+.stat-empty { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 12.5px; }
 .bar-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; }
 .bar-row .bl { width: 84px; color: var(--muted); flex: none; }
 .bar-row .bl.wide { width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

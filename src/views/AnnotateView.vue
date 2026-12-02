@@ -588,8 +588,6 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
     <div class="row" style="gap:8px">
       <span class="muted" style="margin-right:4px">任务池 {{ poolCount }} 条 · 我的待处理 {{ minePending }} 条</span>
       <a-button @click="openHistory"><AppIcon name="clock" size="sm" />提交历史</a-button>
-      <a-button @click="router.push({ name: 'dict' })"><AppIcon name="layers" size="sm" />标注字典 <span class="mono muted" style="margin-left:4px">{{ dict.version }}</span></a-button>
-      <a-button @click="shortcutGuideOpen = true"><AppIcon name="kbd" size="sm" />快捷键</a-button>
     </div>
   </PageHead>
 

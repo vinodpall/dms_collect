@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { EpisodeSignals, SignalGroup, SignalSeries } from '@/api'
@@ -124,7 +124,15 @@ let trackGroup: THREE.Group | null = null
 let sceneCenter = new THREE.Vector3(0, 0, 0)
 let sceneRadius = 0.6
 
+const hiddenKeys = reactive<Record<string, boolean>>({})
+
+function toggleTrack(key: string) {
+  hiddenKeys[key] = !hiddenKeys[key]
+  updatePlayhead()
+}
+
 interface TrackRuntime {
+  key: string
   points: (THREE.Vector3 | null)[]
   doneLine: THREE.Line
   marker: THREE.Group
@@ -225,7 +233,7 @@ function rebuildTracks() {
     marker.add(localAxes)
     trackGroup.add(marker)
 
-    runtimes.push({ points: pts, doneLine, marker, positions })
+    runtimes.push({ key: tr.key, points: pts, doneLine, marker, positions })
   }
 
   if (hasAny) {
@@ -258,7 +266,9 @@ function updatePlayhead() {
   const idx = currentIndex.value
   const atStart = props.currentMs <= 0 || idx <= 0
   for (const rt of runtimes) {
-    if (atStart) {
+    const hidden = Boolean(hiddenKeys[rt.key])
+    rt.marker.visible = !hidden
+    if (hidden || atStart) {
       rt.doneLine.visible = false
       rt.doneLine.geometry.setDrawRange(0, 0)
     } else {
@@ -353,8 +363,16 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="tracks.length" class="w3d-overlay">
-        <div v-for="c in liveCoords" :key="c.key" class="w3d-coord-row">
-          <i class="w3d-dot" :style="{ background: c.color }" />
+        <button
+          v-for="c in liveCoords"
+          :key="c.key"
+          type="button"
+          class="w3d-coord-row"
+          :class="{ off: hiddenKeys[c.key] }"
+          :title="hiddenKeys[c.key] ? '点击显示该轨迹' : '点击隐藏该轨迹'"
+          @click="toggleTrack(c.key)"
+        >
+          <i class="w3d-dot" :style="{ background: hiddenKeys[c.key] ? '#64748b' : c.color }" />
           <span class="w3d-lbl">{{ c.label }}</span>
           <span class="mono w3d-xyz">
             <template v-if="c.x !== null && c.y !== null && c.z !== null">
@@ -362,7 +380,7 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>—</template>
           </span>
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -431,11 +449,12 @@ onBeforeUnmount(() => {
 }
 .w3d-overlay {
   position: absolute;
+  top: 8px;
   left: 8px;
   right: 8px;
-  bottom: 8px;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
   pointer-events: none;
 }
@@ -443,13 +462,29 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 4px 9px;
   border-radius: 5px;
-  background: rgba(9, 19, 34, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(9, 19, 34, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.22);
   font-size: 11px;
   width: fit-content;
   max-width: 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+}
+.w3d-coord-row:hover {
+  border-color: rgba(46, 211, 230, 0.5);
+  background: rgba(14, 29, 51, 0.9);
+}
+.w3d-coord-row.off {
+  opacity: 0.45;
+  border-color: rgba(148, 163, 184, 0.12);
+}
+.w3d-coord-row.off .w3d-lbl,
+.w3d-coord-row.off .w3d-xyz {
+  text-decoration: line-through;
+  color: #64748b;
 }
 .w3d-dot {
   width: 8px;
