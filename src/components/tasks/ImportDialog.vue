@@ -108,6 +108,16 @@ const noTrajReadyDirs = computed(() =>
     .map((i) => i.dir),
 )
 
+const expandedVioKeys = computed(() =>
+  visibleLocalRecordings.value
+    .filter(
+      (i) =>
+        i.state === 'solving' ||
+        (i.state === 'ready' && !i.has_trajectory && i.vio && (i.vio.state === 'failed' || i.vio.state === 'timeout')),
+    )
+    .map((i) => i.dir),
+)
+
 const totalUploadBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.size, 0))
 const uploadedBytes = computed(() => pickedFiles.value.reduce((s, f) => s + f.loaded, 0))
 const uploadPercent = computed(() => {
@@ -980,8 +990,36 @@ const itemCols = [
                   :loading="localRecLoading"
                   :columns="recCols"
                   :data-source="visibleLocalRecordings"
+                  :expanded-row-keys="expandedVioKeys"
+                  :show-expand-column="false"
                   :pagination="{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
                 >
+                  <template #expandedRowRender="{ record }">
+                    <div v-if="record.state === 'solving'" class="imp-vio-strip">
+                      <div class="imp-vio-strip-head">
+                        <span class="imp-vio-pulse" />
+                        <span class="imp-vio-strip-msg">
+                          {{ record.vio?.progress_text || (record.vio?.state === 'queued' ? '排队中，等待算法处理节点接单…' : '正在运行位姿解算流水线…') }}
+                        </span>
+                        <span v-if="record.vio?.started_at" class="mono muted" style="font-size:11.5px;white-space:nowrap">
+                          已耗时 {{ fmtElapsed(record.vio.started_at) }}
+                        </span>
+                      </div>
+                      <a-progress
+                        :percent="record.vio?.progress ?? 0"
+                        size="small"
+                        status="active"
+                        :stroke-width="5"
+                      />
+                    </div>
+                    <div v-else-if="record.vio && (record.vio.state === 'failed' || record.vio.state === 'timeout')" class="imp-vio-strip err">
+                      <AppIcon name="alert" size="sm" />
+                      <span>
+                        <b>{{ record.vio.state === 'timeout' ? '位姿解算超时：' : '位姿解算失败：' }}</b>
+                        {{ record.vio.error_msg || '算法侧未返回详细错误，请重试或检查处理节点日志' }}
+                      </span>
+                    </div>
+                  </template>
                   <template #bodyCell="{ column, record }">
                     <template v-if="column.key === 'pick'">
                       <a-checkbox
@@ -1021,30 +1059,22 @@ const itemCols = [
                     </template>
                     <template v-else-if="column.key === 'info'">
                       <template v-if="record.state === 'solving'">
-                        <div class="imp-vio-box">
-                          <div class="imp-vio-top">
-                            <span class="imp-vio-txt" :title="record.vio?.progress_text || '位姿解算中'">
-                              {{ record.vio?.progress_text || (record.vio?.state === 'queued' ? '排队中' : '解算中') }}
-                              <template v-if="record.vio?.started_at"> · {{ fmtElapsed(record.vio.started_at) }}</template>
-                            </span>
-                            <a-button
-                              size="small"
-                              type="link"
-                              danger
-                              style="padding:0 2px;height:auto;font-size:12px"
-                              :loading="Boolean(vioBusyDirs[record.dir])"
-                              :disabled="!mayOperate"
-                              @click="cancelVio([record.dir])"
-                            >
-                              取消
-                            </a-button>
-                          </div>
-                          <a-progress
-                            :percent="record.vio?.progress ?? 0"
+                        <div class="imp-vio-row">
+                          <span class="imp-vio-running">
+                            <a-spin size="small" />
+                            <span>进行中</span>
+                          </span>
+                          <a-button
                             size="small"
-                            status="active"
-                            :stroke-width="5"
-                          />
+                            type="link"
+                            danger
+                            style="padding:0 2px;height:auto;font-size:12px"
+                            :loading="Boolean(vioBusyDirs[record.dir])"
+                            :disabled="!mayOperate"
+                            @click="cancelVio([record.dir])"
+                          >
+                            取消
+                          </a-button>
                         </div>
                       </template>
                       <template v-else-if="record.state === 'importing' && record.import_job_id">
@@ -1599,34 +1629,66 @@ const itemCols = [
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.imp-vio-box {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 140px;
-  text-align: left;
-}
-.imp-vio-box :deep(.ant-progress) {
-  margin-bottom: 0;
-}
-.imp-vio-top {
-  display: flex;
+.imp-vio-running {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  font-size: 11.5px;
-}
-.imp-vio-txt {
   color: var(--cyan);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 150px;
+  font-size: 12px;
+  font-weight: 500;
 }
 .imp-vio-row {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
+}
+.imp-vio-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(46, 211, 230, 0.06);
+  border: 1px solid rgba(46, 211, 230, 0.22);
+}
+.imp-vio-strip :deep(.ant-progress) {
+  margin-bottom: 0;
+}
+.imp-vio-strip.err {
+  flex-direction: row;
+  align-items: flex-start;
   gap: 6px;
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.imp-vio-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.imp-vio-strip-msg {
+  flex: 1;
+  color: var(--cyan);
+  word-break: break-word;
+}
+.imp-vio-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  flex: none;
+  box-shadow: 0 0 0 0 rgba(46, 211, 230, 0.65);
+  animation: imp-vio-pulse-kf 1.6s infinite;
+}
+@keyframes imp-vio-pulse-kf {
+  0% { box-shadow: 0 0 0 0 rgba(46, 211, 230, 0.65); }
+  70% { box-shadow: 0 0 0 7px rgba(46, 211, 230, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(46, 211, 230, 0); }
 }
 </style>
