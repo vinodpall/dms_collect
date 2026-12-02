@@ -494,9 +494,6 @@ const channelCols = [
                 <button type="button" :aria-pressed="camView === 'all'" @click="camView = 'all'">全部画面 ({{ allVideos.length }}路)</button>
                 <button type="button" :aria-pressed="camView === 'fisheye'" @click="camView = 'fisheye'">仅鱼眼 (省带宽)</button>
               </div>
-              <a-button v-if="preview?.has_signals" size="small" :type="showWorld3D ? 'primary' : 'default'" @click="showWorld3D = !showWorld3D">
-                {{ showWorld3D ? '隐藏世界坐标系' : '显示世界坐标系' }}
-              </a-button>
             </div>
           </div>
 
@@ -508,40 +505,32 @@ const channelCols = [
           />
 
           <template v-else>
-            <div class="ep-stage-split" :class="{ 'with-3d': showWorld3D && preview.has_signals }">
-              <div
-                class="ep-video-grid"
-                :class="{
-                  single: visibleVideos.length === 1,
-                  dual: visibleVideos.length === 2,
-                  multi: visibleVideos.length >= 3,
-                }"
-              >
-                <div v-for="v in visibleVideos" :key="v.camera" class="ep-video-tile">
-                  <div class="ep-video-label">
-                    <span>{{ v.label || v.camera }}</span>
-                    <span class="mono muted">{{ v.width }}×{{ v.height }} · {{ v.fps }}fps</span>
-                  </div>
-                  <div class="ep-video-stage">
-                    <video
-                      :ref="(el) => setVideoRef(v.camera, el)"
-                      :src="v.url"
-                      muted
-                      playsinline
-                      preload="metadata"
-                      @loadedmetadata="onVideoLoadedMetadata(v.camera)"
-                      @error="onMediaError"
-                    />
-                    <div v-if="isBlackFrame(v)" class="ep-black-tip">无画面区间</div>
-                  </div>
+            <div
+              class="ep-video-grid"
+              :class="{
+                single: visibleVideos.length === 1,
+                dual: visibleVideos.length === 2,
+                multi: visibleVideos.length >= 3,
+              }"
+            >
+              <div v-for="v in visibleVideos" :key="v.camera" class="ep-video-tile">
+                <div class="ep-video-label">
+                  <span>{{ v.label || v.camera }}</span>
+                  <span class="mono muted">{{ v.width }}×{{ v.height }} · {{ v.fps }}fps</span>
+                </div>
+                <div class="ep-video-stage">
+                  <video
+                    :ref="(el) => setVideoRef(v.camera, el)"
+                    :src="v.url"
+                    muted
+                    playsinline
+                    preload="metadata"
+                    @loadedmetadata="onVideoLoadedMetadata(v.camera)"
+                    @error="onMediaError"
+                  />
+                  <div v-if="isBlackFrame(v)" class="ep-black-tip">无画面区间</div>
                 </div>
               </div>
-              <EpisodeWorld3D
-                v-if="showWorld3D && preview.has_signals"
-                :signals="signals"
-                :current-ms="currentMs"
-                :loading="signalsLoading"
-              />
             </div>
 
             <!-- 独立同步音频轨道 -->
@@ -595,7 +584,7 @@ const channelCols = [
           </template>
         </div>
 
-        <!-- 下方 Tab：传感器曲线 / 通道清单 / 设备与校验元数据 -->
+        <!-- 下方 Tab：世界坐标系轨迹 / 通道清单 / 设备与校验元数据 -->
         <div class="ep-tabs-bar">
           <div class="cyber-tabs" role="tablist">
             <button
@@ -606,7 +595,7 @@ const channelCols = [
               @click="activeSection = 'signals'"
             >
               <AppIcon name="activity" size="sm" />
-              <span>时序曲线</span>
+              <span>世界坐标系轨迹</span>
             </button>
             <button
               type="button"
@@ -629,47 +618,23 @@ const channelCols = [
               <span>设备与校验</span>
             </button>
           </div>
-
-          <div v-if="activeSection === 'signals' && signals && hasSideGroups" class="seg" role="group">
-            <button type="button" :aria-pressed="sideFilter === 'all'" @click="sideFilter = 'all'">全部 ({{ signals.groups.length }})</button>
-            <button type="button" :aria-pressed="sideFilter === 'left'" @click="sideFilter = 'left'">左手</button>
-            <button type="button" :aria-pressed="sideFilter === 'right'" @click="sideFilter = 'right'">右手</button>
-          </div>
         </div>
 
-        <!-- 曲线区 -->
+        <!-- 世界坐标系轨迹区 -->
         <div v-if="activeSection === 'signals'" class="ep-section">
-          <a-spin :spinning="signalsLoading">
-            <EmptyState
-              v-if="signalsError"
-              icon="alert"
-              title="曲线加载失败"
-              :desc="signalsError"
-            />
-            <EmptyState
-              v-else-if="!preview?.has_signals || !signals?.groups?.length"
-              icon="activity"
-              title="无时序曲线数据"
-              desc="该条目未包含传感器/轨迹曲线（例如纯视频导入数据）"
-            />
-            <template v-else>
-              <div class="ep-sig-hint muted">
-                采样率 {{ signals.rate_hz }} Hz · 共 {{ signals.count }} 个采样点 · 点击任意曲线位置可同步跳转视频画面
-              </div>
-              <div class="ep-sig-grid">
-                <SignalGroupChart
-                  v-for="g in filteredGroups"
-                  :key="g.key"
-                  :group="g"
-                  :t="signals.t"
-                  :duration-ms="signals.duration_ms || durationMs"
-                  :rate-hz="signals.rate_hz || 50"
-                  :current-ms="currentMs"
-                  @seek="seekTo"
-                />
-              </div>
-            </template>
-          </a-spin>
+          <EmptyState
+            v-if="signalsError"
+            icon="alert"
+            title="位姿轨迹加载失败"
+            :desc="signalsError"
+          />
+          <EpisodeWorld3D
+            v-else
+            style="min-height:380px"
+            :signals="signals"
+            :current-ms="currentMs"
+            :loading="signalsLoading"
+          />
         </div>
 
         <!-- 通道清单 -->

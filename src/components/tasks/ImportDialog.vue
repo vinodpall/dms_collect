@@ -1430,9 +1430,20 @@ const itemCols = [
   color: var(--muted);
 }
 .imp-row {
-  display: flex;
-  gap: 14px;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.5fr);
+  gap: 16px;
+  align-items: end;
+  width: 100%;
+}
+.imp-row :deep(.ant-form-item) {
+  min-width: 0;
+  width: 100%;
+}
+.imp-row :deep(.ant-select),
+.imp-row :deep(.ant-input-affix-wrapper),
+.imp-row :deep(.ant-input) {
+  width: 100%;
 }
 .imp-row :deep(.ant-form-item-label) {
   padding-bottom: 6px;
@@ -1453,11 +1464,16 @@ const itemCols = [
   font-size: 11.5px;
   padding: 0 8px;
 }
-.imp-need :deep(.ant-input),
 .imp-need :deep(.ant-input-affix-wrapper),
-.imp-need :deep(.ant-select-selector) {
+.imp-need :deep(.ant-select-selector),
+.imp-need :deep(.ant-form-item-control-input-content > .ant-input) {
   border-color: var(--cyan) !important;
   box-shadow: 0 0 0 2px rgba(46, 211, 230, 0.18) !important;
+}
+.imp-need :deep(.ant-input-affix-wrapper .ant-input) {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
 .imp-missing-hint {
   display: inline-flex;

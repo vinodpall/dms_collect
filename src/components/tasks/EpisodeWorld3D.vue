@@ -50,6 +50,10 @@ function findAxis(series: SignalSeries[], axis: 'x' | 'y' | 'z'): SignalSeries |
   })
 }
 
+function formatPoseLabel(label: string): string {
+  return label.replace(/位置\s*[（(][^）)]*[）)]/g, '位姿数据').replace(/位置/g, '位姿数据')
+}
+
 const tracks = computed<TrajTrack[]>(() => {
   const groups = props.signals?.groups ?? []
   const out: TrajTrack[] = []
@@ -61,7 +65,7 @@ const tracks = computed<TrajTrack[]>(() => {
     if (!sx || !sy || !sz) continue
     out.push({
       key: g.key,
-      label: g.label || g.key,
+      label: formatPoseLabel(g.label || g.key),
       color: TRACK_COLORS[out.length % TRACK_COLORS.length],
       xs: sx.data,
       ys: sy.data,
