@@ -834,8 +834,6 @@ const itemCols = [
                 <span class="imp-step-num">{{ step1Done ? '✓' : '1' }}</span>
                 <b>选择场景与目标数据集</b>
               </div>
-              <span v-if="step1Done" class="imp-step-tag done">已完成</span>
-              <span v-else class="imp-step-tag active">请先完成此步</span>
             </div>
 
             <div class="imp-row">
@@ -890,11 +888,22 @@ const itemCols = [
                   {{ mode === 'umi_server' ? '勾选服务器录制目录' : mode === 'umi_upload' ? '选择 UMI 原始目录' : '选择视频文件' }}
                 </b>
               </div>
-              <span v-if="!step1Done" class="imp-step-tag locked">请先完成步骤 1</span>
-              <span v-else-if="step2Done" class="imp-step-tag done">
-                已选 {{ mode === 'umi_server' ? `${selectedDirs.length} 条` : `${pickedFiles.length} 个文件` }}
-              </span>
-              <span v-else class="imp-step-tag active">待选择</span>
+              <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:wrap">
+                <a-button
+                  v-if="vioEnabled && noTrajReadyDirs.length"
+                  size="small"
+                  type="primary"
+                  ghost
+                  :loading="vioBatchBusy"
+                  :disabled="!mayOperate"
+                  @click="runVio(noTrajReadyDirs)"
+                >
+                  <AppIcon name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
+                </a-button>
+                <a-button size="small" :loading="localRecLoading" @click="() => fetchLocalRecordings()">
+                  <AppIcon name="refresh" size="sm" />刷新目录
+                </a-button>
+              </div>
             </div>
 
             <div class="imp-step-body">
@@ -957,33 +966,6 @@ const itemCols = [
 
               <!-- 模式 C：服务器目录导入（仅 UMI） -->
               <template v-else>
-                <div class="imp-rec-bar">
-                  <span v-if="localRec" class="muted" style="font-size:12px">
-                    共 {{ localRec.total }} 条 · 文件静默 {{ localRec.stable_seconds }} 秒后视为拷贝完成 · 单次最多选 20 条
-                  </span>
-                  <span v-else />
-                  <div class="row" style="gap:8px;flex-wrap:wrap">
-                    <a-button
-                      v-if="vioEnabled && noTrajReadyDirs.length"
-                      size="small"
-                      type="primary"
-                      ghost
-                      :loading="vioBatchBusy"
-                      :disabled="!mayOperate"
-                      @click="runVio(noTrajReadyDirs)"
-                    >
-                      <AppIcon name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
-                    </a-button>
-                    <a-radio-group v-model:value="localRecFilter" size="small">
-                      <a-radio-button value="all">全部</a-radio-button>
-                      <a-radio-button value="ready">仅可导入</a-radio-button>
-                    </a-radio-group>
-                    <a-button size="small" :loading="localRecLoading" @click="() => fetchLocalRecordings()">
-                      <AppIcon name="refresh" size="sm" />刷新目录
-                    </a-button>
-                  </div>
-                </div>
-
                 <a-table
                   size="small"
                   row-key="dir"
