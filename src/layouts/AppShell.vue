@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
+import ConveyorBar from '@/components/ConveyorBar.vue'
 import CommandPalette from './CommandPalette.vue'
 import { NAV_GROUPS, PAGE_META, UNWIRED_PAGES, type PageKey } from '@/constants'
 import { authApi, getToken } from '@/api'
@@ -266,6 +267,7 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理�
       <i class="pp-sep" />
       <div class="pp-mod"><b>{{ PAGE_META[current].title }}</b><small>DMS · 具身智能</small></div>
       <div class="pp-top-r">
+        <ConveyorBar />
         <button type="button" class="search-btn cl-search" aria-label="打开全局搜索" @click="ui.paletteOpen = true">
           <AppIcon name="search" /><span>搜索页面、任务、数据集</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
         </button>

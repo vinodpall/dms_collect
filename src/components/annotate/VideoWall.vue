@@ -106,14 +106,9 @@ onBeforeUnmount(() => {
   <div class="vwall-wrap">
     <div v-if="allVideos.length" class="vwall-bar">
       <span class="muted" style="font-size:12px">{{ allVideos.length }} 路视频</span>
-      <div class="row" style="gap:6px">
-        <div v-if="hasFisheyeSubset" class="vseg-mini">
-          <button type="button" :class="{ active: camView === 'all' }" @click="camView = 'all'">全部 ({{ allVideos.length }})</button>
-          <button type="button" :class="{ active: camView === 'fisheye' }" @click="camView = 'fisheye'">仅鱼眼</button>
-        </div>
-        <a-button size="small" type="text" @click="mediaError = false; emit('refresh')">
-          <AppIcon name="refresh" size="sm" />刷新预览
-        </a-button>
+      <div v-if="hasFisheyeSubset" class="vseg-mini">
+        <button type="button" :class="{ active: camView === 'all' }" @click="camView = 'all'">全部 ({{ allVideos.length }})</button>
+        <button type="button" :class="{ active: camView === 'fisheye' }" @click="camView = 'fisheye'">仅鱼眼</button>
       </div>
     </div>
 
@@ -136,7 +131,6 @@ onBeforeUnmount(() => {
         />
         <div v-if="isBlackFrame(v)" class="black-mask">该视角当前时刻无画面</div>
         <span class="wname">{{ v.label || v.camera }}</span>
-        <span class="wmeta mono">{{ v.width }}×{{ v.height }} · {{ Math.round(v.fps) }}fps</span>
       </div>
     </div>
 

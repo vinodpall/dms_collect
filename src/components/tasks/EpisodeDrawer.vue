@@ -516,7 +516,6 @@ const channelCols = [
               <div v-for="v in visibleVideos" :key="v.camera" class="ep-video-tile">
                 <div class="ep-video-label">
                   <span>{{ v.label || v.camera }}</span>
-                  <span class="mono muted">{{ v.width }}×{{ v.height }} · {{ v.fps }}fps</span>
                 </div>
                 <div class="ep-video-stage">
                   <video

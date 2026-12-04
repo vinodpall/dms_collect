@@ -362,24 +362,37 @@ onBeforeUnmount(() => {
         <span class="muted">当前数据暂无 3D 位姿轨迹信号</span>
       </div>
 
-      <div v-if="tracks.length" class="w3d-overlay">
+      <!-- 左上角：紧凑实时坐标数据 -->
+      <div v-if="tracks.length" class="w3d-coords-tl">
+        <div
+          v-for="c in liveCoords"
+          :key="'xyz-' + c.key"
+          class="w3d-xyz-row"
+          :class="{ off: hiddenKeys[c.key] }"
+        >
+          <i class="w3d-dot-sm" :style="{ background: hiddenKeys[c.key] ? '#64748b' : c.color }" />
+          <span class="mono w3d-xyz">
+            <template v-if="c.x !== null && c.y !== null && c.z !== null">
+              X {{ c.x.toFixed(3) }} Y {{ c.y.toFixed(3) }} Z {{ c.z.toFixed(3) }} {{ c.unit }}
+            </template>
+            <template v-else>—</template>
+          </span>
+        </div>
+      </div>
+
+      <!-- 左下角：可点击的位姿轨迹显隐标签 -->
+      <div v-if="tracks.length" class="w3d-legend-bl">
         <button
           v-for="c in liveCoords"
-          :key="c.key"
+          :key="'leg-' + c.key"
           type="button"
-          class="w3d-coord-row"
+          class="w3d-legend-btn"
           :class="{ off: hiddenKeys[c.key] }"
           :title="hiddenKeys[c.key] ? '点击显示该轨迹' : '点击隐藏该轨迹'"
           @click="toggleTrack(c.key)"
         >
           <i class="w3d-dot" :style="{ background: hiddenKeys[c.key] ? '#64748b' : c.color }" />
           <span class="w3d-lbl">{{ c.label }}</span>
-          <span class="mono w3d-xyz">
-            <template v-if="c.x !== null && c.y !== null && c.z !== null">
-              X {{ c.x.toFixed(3) }} · Y {{ c.y.toFixed(3) }} · Z {{ c.z.toFixed(3) }} {{ c.unit }}
-            </template>
-            <template v-else>—</template>
-          </span>
         </button>
       </div>
     </div>
@@ -447,59 +460,83 @@ onBeforeUnmount(() => {
   gap: 8px;
   font-size: 12.5px;
 }
-.w3d-overlay {
+.w3d-coords-tl {
   position: absolute;
   top: 8px;
   left: 8px;
-  right: 8px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 3px;
   pointer-events: none;
 }
-.w3d-coord-row {
+.w3d-xyz-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(9, 19, 34, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 10px;
+  line-height: 1.35;
+}
+.w3d-xyz-row.off {
+  opacity: 0.35;
+}
+.w3d-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.w3d-xyz {
+  color: #9FB6D2;
+  white-space: nowrap;
+}
+.w3d-legend-bl {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.w3d-legend-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 9px;
+  padding: 3px 9px;
   border-radius: 5px;
-  background: rgba(9, 19, 34, 0.82);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  font-size: 11px;
-  width: fit-content;
-  max-width: 100%;
+  background: rgba(9, 19, 34, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  font-size: 11.5px;
   pointer-events: auto;
   cursor: pointer;
   transition: opacity 0.15s, border-color 0.15s, background 0.15s;
 }
-.w3d-coord-row:hover {
-  border-color: rgba(46, 211, 230, 0.5);
-  background: rgba(14, 29, 51, 0.9);
+.w3d-legend-btn:hover {
+  border-color: rgba(46, 211, 230, 0.55);
+  background: rgba(14, 29, 51, 0.92);
 }
-.w3d-coord-row.off {
+.w3d-legend-btn.off {
   opacity: 0.45;
   border-color: rgba(148, 163, 184, 0.12);
 }
-.w3d-coord-row.off .w3d-lbl,
-.w3d-coord-row.off .w3d-xyz {
+.w3d-legend-btn.off .w3d-lbl {
   text-decoration: line-through;
   color: #64748b;
 }
 .w3d-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex: none;
 }
 .w3d-lbl {
   color: #DCE8F6;
   white-space: nowrap;
-}
-.w3d-xyz {
-  color: #9FB6D2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 </style>
