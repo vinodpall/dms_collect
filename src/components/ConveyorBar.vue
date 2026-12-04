@@ -400,23 +400,26 @@ onBeforeUnmount(() => {
   transition: background 0.15s, border-color 0.15s, opacity 0.15s;
 }
 .cv-act.start {
-  background: #17BFD4;
-  color: #061824;
+  background: linear-gradient(90deg, #17BFD4, #2B8DF8);
+  color: #FFFFFF;
   font-weight: 600;
 }
 .cv-act.start:hover:not(:disabled) {
-  background: #2ED3E6;
+  filter: brightness(1.1);
 }
 .cv-act.stop {
-  background: rgba(255, 92, 92, 0.16);
-  border-color: rgba(255, 92, 92, 0.55);
-  color: #FFD0D0;
+  background: rgba(255, 92, 92, 0.18);
+  border-color: rgba(255, 92, 92, 0.58);
+  color: #FFE0E0;
 }
 .cv-act.stop:hover:not(:disabled) {
-  background: rgba(255, 92, 92, 0.28);
+  background: rgba(255, 92, 92, 0.3);
 }
 .cv-act:disabled {
-  opacity: 0.38;
+  background: rgba(142, 166, 190, 0.14);
+  border-color: rgba(142, 166, 190, 0.28);
+  color: #9DB5CB;
+  opacity: 1;
   cursor: not-allowed;
 }
 
