@@ -5,7 +5,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useLogs, type LogEntry } from '@/stores/logs'
-import { getToken, logsApi } from '@/api'
+import { getToken, logsApi, procLogsApi, type ProcLogDetail, type ProcLogItem, type ProcLogOption } from '@/api'
 import { toast } from '@/composables/toast'
 import { copyToClipboard } from '@/utils'
 import type { BadgeKind } from '@/constants'
@@ -163,97 +163,183 @@ async function exportCsv() {
   }
 }
 
-/* ================= 算法数据处理日志（后端暂未提供专用接口，已清理所有模拟数据） ================= */
-export interface PipelineLogItem {
-  id: string
-  batchId: string
-  time: string
-  stage: string
-  node: string
-  level: 'INFO' | 'WARN' | 'ERROR'
-  durationMs: number
-  message: string
-  details?: string
-}
+/* ================= 算法数据处理日志（对接 GET /proc-logs, /proc-logs/options, /proc-logs/{id}, /proc-logs/export） ================= */
+const procLogs = ref<ProcLogItem[]>([])
+const procTotal = ref(0)
+const procLoading = ref(false)
+const procExporting = ref(false)
+const procOptionsLoaded = ref(false)
+const procLoadedOnce = ref(false)
 
-const pipelineLogs = ref<PipelineLogItem[]>([])
 const algSearch = ref('')
 const algFilterLevel = ref<string>('all')
 const algFilterStage = ref<string>('all')
 const algPage = ref(1)
+const algPageSize = 10
+
+const algLevelOptions = ref<ProcLogOption[]>([
+  { value: 'INFO', label: 'INFO 正常' },
+  { value: 'WARN', label: 'WARN 预警' },
+  { value: 'ERROR', label: 'ERROR 异常' },
+])
+const algStageOptions = ref<ProcLogOption[]>([])
 
 const algCols = [
-  { title: '日志编号', key: 'id', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '关联批次', key: 'batchId', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '记录时间', key: 'time', width: 160, ellipsis: true, align: 'center' as const },
-  { title: '处理阶段', key: 'stage', width: 160, ellipsis: true, align: 'center' as const },
-  { title: '算法算子节点', key: 'node', width: 160, ellipsis: true, align: 'center' as const },
-  { title: '级别', key: 'level', width: 90, align: 'center' as const },
+  { title: '日志编号', key: 'code', width: 120, ellipsis: true, align: 'center' as const },
+  { title: '处理对象 / 批次', key: 'target', width: 170, ellipsis: true, align: 'center' as const },
+  { title: '记录时间', key: 'time', width: 155, ellipsis: true, align: 'center' as const },
+  { title: '处理阶段', key: 'stage', width: 125, ellipsis: true, align: 'center' as const },
+  { title: '处理节点', key: 'node', width: 140, ellipsis: true, align: 'center' as const },
+  { title: '级别', key: 'level', width: 82, align: 'center' as const },
+  { title: '状态', key: 'state', width: 92, align: 'center' as const },
   { title: '耗时', key: 'durationMs', width: 90, align: 'center' as const },
-  { title: '算法执行输出', key: 'message', ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'act', width: 80, align: 'center' as const },
+  { title: '执行输出', key: 'message', ellipsis: true, align: 'center' as const },
+  { title: '操作', key: 'act', width: 76, align: 'center' as const },
 ]
 
-watch([algSearch, algFilterLevel, algFilterStage], () => { algPage.value = 1 })
+function fmtLogTime(raw?: string | null) {
+  if (!raw) return '—'
+  const s = String(raw)
+  return s.includes('T') ? s.replace('T', ' ').slice(0, 19) : s.slice(0, 19)
+}
 
-const filteredAlgLogs = computed(() => {
-  return pipelineLogs.value.filter((l) => {
-    if (algFilterLevel.value !== 'all' && l.level !== algFilterLevel.value) return false
-    if (algFilterStage.value !== 'all' && l.stage !== algFilterStage.value) return false
-    if (algSearch.value) {
-      const q = algSearch.value.toLowerCase()
-      return (
-        l.id.toLowerCase().includes(q) ||
-        l.batchId.toLowerCase().includes(q) ||
-        l.node.toLowerCase().includes(q) ||
-        l.message.toLowerCase().includes(q)
-      )
-    }
-    return true
-  })
+function fmtDuration(ms?: number | null) {
+  if (ms === null || ms === undefined) return '—'
+  if (ms < 1000) return `${ms} ms`
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`
+  const m = Math.floor(ms / 60000)
+  const s = Math.round((ms % 60000) / 1000)
+  return `${m}m ${s}s`
+}
+
+function procStateKind(state: string): BadgeKind {
+  if (state === 'ok') return 'good'
+  if (state === 'running' || state === 'queued') return 'info'
+  if (state === 'canceled') return 'warn'
+  if (state === 'failed' || state === 'timeout') return 'crit'
+  return ''
+}
+
+function buildProcQuery() {
+  return {
+    page: algPage.value,
+    size: algPageSize,
+    level: algFilterLevel.value !== 'all' ? algFilterLevel.value : undefined,
+    stage: algFilterStage.value !== 'all' ? algFilterStage.value : undefined,
+    keyword: algSearch.value.trim() || undefined,
+  }
+}
+
+async function loadProcOptions() {
+  if (procOptionsLoaded.value) return
+  try {
+    const res = await procLogsApi.getOptions()
+    if (res?.stages?.length) algStageOptions.value = res.stages
+    if (res?.levels?.length) algLevelOptions.value = res.levels
+    procOptionsLoaded.value = true
+  } catch {
+    /* keep fallback options */
+  }
+}
+
+async function loadProcLogs() {
+  procLoading.value = true
+  try {
+    const res = await procLogsApi.list(buildProcQuery())
+    procLogs.value = res?.items || []
+    procTotal.value = res?.total ?? procLogs.value.length
+    procLoadedOnce.value = true
+  } catch (err: any) {
+    toast('加载算法处理日志失败：' + (err?.message || '网络异常'), { type: 'crit' })
+  } finally {
+    procLoading.value = false
+  }
+}
+
+let algSearchTimer: number | undefined
+watch(algSearch, () => {
+  if (activeMainTab.value !== 'pipeline') return
+  algPage.value = 1
+  clearTimeout(algSearchTimer)
+  algSearchTimer = window.setTimeout(() => loadProcLogs(), 250)
 })
+watch([algFilterLevel, algFilterStage], () => {
+  if (activeMainTab.value !== 'pipeline') return
+  algPage.value = 1
+  loadProcLogs()
+})
+watch(activeMainTab, (tab) => {
+  if (tab === 'pipeline') {
+    loadProcOptions()
+    if (!procLoadedOnce.value) loadProcLogs()
+  }
+})
+onBeforeUnmount(() => clearTimeout(algSearchTimer))
 
 const algDetailModal = reactive<{
   open: boolean
-  log: PipelineLogItem | null
+  loading: boolean
+  log: ProcLogDetail | null
 }>({
   open: false,
+  loading: false,
   log: null,
 })
 
-function viewAlgDetail(log: PipelineLogItem) {
-  algDetailModal.log = log
+async function viewAlgDetail(log: ProcLogItem) {
+  algDetailModal.log = { ...log, details: '' }
   algDetailModal.open = true
+  algDetailModal.loading = true
+  try {
+    const detail = await procLogsApi.get(log.id)
+    if (detail) algDetailModal.log = detail
+  } catch (err: any) {
+    toast('获取算法日志详情失败：' + (err?.message || '请稍后重试'), { type: 'warn' })
+  } finally {
+    algDetailModal.loading = false
+  }
 }
 
-function exportAlgCsv() {
-  if (!filteredAlgLogs.value.length) {
-    toast('暂无可导出的算法数据处理日志', { type: 'warn' })
-    return
+async function exportAlgCsv() {
+  procExporting.value = true
+  try {
+    const query: Record<string, string> = {}
+    if (algFilterLevel.value !== 'all') query.level = algFilterLevel.value
+    if (algFilterStage.value !== 'all') query.stage = algFilterStage.value
+    if (algSearch.value.trim()) query.keyword = algSearch.value.trim()
+    const url = procLogsApi.exportUrl(query)
+    const token = getToken()
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`
+      try {
+        const errJson = await res.json()
+        if (errJson?.message) msg = errJson.message
+      } catch {
+        /* ignore */
+      }
+      throw new Error(msg)
+    }
+    const ctype = res.headers.get('content-type') || ''
+    if (ctype.includes('application/json')) {
+      const json = await res.json()
+      if (json?.code && json.code !== 0) throw new Error(json.message || '导出失败')
+    }
+    const blob = await res.blob()
+    const dlUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = dlUrl
+    a.download = `dms_proc_logs_${Date.now()}.csv`
+    a.click()
+    URL.revokeObjectURL(dlUrl)
+    toast('已成功导出算法处理日志')
+  } catch (err: any) {
+    toast('导出算法处理日志失败：' + (err?.message || '后端导出接口异常'), { type: 'crit' })
+  } finally {
+    procExporting.value = false
   }
-  const rows = [
-    ['日志编号', '批次ID', '记录时间', '处理阶段', '算法节点', '日志级别', '耗时(ms)', '日志信息', '详细技术输出'],
-    ...filteredAlgLogs.value.map((l) => [
-      l.id,
-      l.batchId,
-      l.time,
-      l.stage,
-      l.node,
-      l.level,
-      l.durationMs,
-      `"${l.message.replace(/"/g, '""')}"`,
-      `"${(l.details || '').replace(/"/g, '""')}"`,
-    ]),
-  ]
-  const csvContent = '\uFEFF' + rows.map((e) => e.join(',')).join('\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `algorithm_pipeline_logs_${Date.now()}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
-  toast('已成功导出算法处理日志 CSV 文件')
 }
 </script>
 
@@ -288,7 +374,7 @@ function exportAlgCsv() {
       <a-button v-if="activeMainTab === 'audit'" :loading="exporting" @click="exportCsv">
         <AppIcon name="download" size="sm" />导出审计流水 (CSV)
       </a-button>
-      <a-button v-else :disabled="!filteredAlgLogs.length" @click="exportAlgCsv">
+      <a-button v-else :loading="procExporting" @click="exportAlgCsv">
         <AppIcon name="download" size="sm" />导出算法日志 (CSV)
       </a-button>
     </div>
@@ -373,17 +459,13 @@ function exportAlgCsv() {
 
   <!-- TAB 2: 算法数据处理日志 -->
   <template v-else-if="activeMainTab === 'pipeline'">
-    <div class="callout warn" style="margin-bottom:16px">
-      <AppIcon name="alert" />
-      <span>后端暂未提供「算法数据处理日志」查询接口，已移除静态演示数据，待接口上线后接入。</span>
-    </div>
     <div class="card">
       <div class="toolbar">
         <a-input
           v-model:value="algSearch"
           class="grow"
           allow-clear
-          placeholder="搜索批次 / 算法节点 / 异常信息"
+          placeholder="搜索日志编号 (ALG-...) / 批次号 / 数据名 / 处理节点 / 失败原因"
           aria-label="搜索算法处理日志"
         >
           <template #prefix><AppIcon name="search" /></template>
@@ -391,45 +473,71 @@ function exportAlgCsv() {
 
         <a-select v-model:value="algFilterLevel" style="width:140px" aria-label="日志级别">
           <a-select-option value="all">全部级别</a-select-option>
-          <a-select-option value="INFO">INFO 正常</a-select-option>
-          <a-select-option value="WARN">WARN 预警</a-select-option>
-          <a-select-option value="ERROR">ERROR 异常</a-select-option>
+          <a-select-option v-for="opt in algLevelOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
         </a-select>
 
-        <a-select v-model:value="algFilterStage" style="width:190px" aria-label="算法阶段">
-          <a-select-option value="all">全部算法阶段</a-select-option>
+        <a-select v-model:value="algFilterStage" style="width:170px" aria-label="处理阶段">
+          <a-select-option value="all">全部处理阶段</a-select-option>
+          <a-select-option v-for="opt in algStageOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
         </a-select>
+
+        <a-button :loading="procLoading" @click="loadProcLogs">
+          <AppIcon name="refresh" size="sm" />
+        </a-button>
       </div>
 
       <a-table
-        :data-source="filteredAlgLogs"
+        :data-source="procLogs"
         :columns="algCols"
+        :loading="procLoading"
         row-key="id"
         size="middle"
         :pagination="{
           current: algPage,
-          pageSize: 10,
+          pageSize: algPageSize,
+          total: procTotal,
           showSizeChanger: false,
           hideOnSinglePage: false,
           showTotal: (total: number) => `共 ${total} 条日志`,
-          onChange: (p: number) => { algPage = p },
+          onChange: (p: number) => { algPage = p; loadProcLogs() },
         }"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'id'"><span class="mono cell-ellipsis" :title="record.id">{{ record.id }}</span></template>
-          <template v-else-if="column.key === 'batchId'"><span class="mono text-accent cell-ellipsis" :title="record.batchId">{{ record.batchId }}</span></template>
-          <template v-else-if="column.key === 'time'"><span class="num muted cell-ellipsis" style="font-size:12px" :title="record.time">{{ record.time }}</span></template>
-          <template v-else-if="column.key === 'stage'"><span class="tag info">{{ record.stage }}</span></template>
-          <template v-else-if="column.key === 'node'"><span class="mono cell-ellipsis" style="font-size:12px" :title="record.node">{{ record.node }}</span></template>
+          <template v-if="column.key === 'code'">
+            <span class="mono cell-ellipsis" :title="record.code">{{ record.code }}</span>
+          </template>
+          <template v-else-if="column.key === 'target'">
+            <span class="mono cell-ellipsis" style="font-size:12px" :title="record.target || record.batch_code || ''">
+              {{ record.target || record.batch_code || '—' }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'time'">
+            <span class="num muted cell-ellipsis" style="font-size:12px" :title="fmtLogTime(record.time)">{{ fmtLogTime(record.time) }}</span>
+          </template>
+          <template v-else-if="column.key === 'stage'">
+            <span class="tag info">{{ record.stage_label || record.stage }}</span>
+          </template>
+          <template v-else-if="column.key === 'node'">
+            <span class="mono muted cell-ellipsis" style="font-size:12px" :title="record.node || ''">{{ record.node || '—' }}</span>
+          </template>
           <template v-else-if="column.key === 'level'">
             <span class="tag" :class="record.level === 'INFO' ? 'good' : record.level === 'WARN' ? 'warn' : 'crit'">{{ record.level }}</span>
           </template>
-          <template v-else-if="column.key === 'durationMs'"><span class="num muted">{{ record.durationMs }} ms</span></template>
-          <template v-else-if="column.key === 'message'"><span class="cell-ellipsis" :title="record.message">{{ record.message }}</span></template>
-          <template v-else-if="column.key === 'act'"><div class="act-links"><a-button size="small" type="link" @click="viewAlgDetail(record)">详情</a-button></div></template>
+          <template v-else-if="column.key === 'state'">
+            <StatusBadge :kind="procStateKind(record.state)" :text="record.state_label || record.state" />
+          </template>
+          <template v-else-if="column.key === 'durationMs'">
+            <span class="num muted">{{ fmtDuration(record.duration_ms) }}</span>
+          </template>
+          <template v-else-if="column.key === 'message'">
+            <span class="cell-ellipsis" style="font-size:12.5px" :title="record.message || ''">{{ record.message || '—' }}</span>
+          </template>
+          <template v-else-if="column.key === 'act'">
+            <div class="act-links"><a-button size="small" type="link" @click="viewAlgDetail(record)">详情</a-button></div>
+          </template>
         </template>
         <template #emptyText>
-          <EmptyState icon="activity" title="暂无算法数据处理日志" desc="该标签页尚待后端提供算法流水线日志 API" />
+          <EmptyState icon="activity" title="暂无算法数据处理日志" desc="当前筛选条件下没有记录" />
         </template>
       </a-table>
     </div>
@@ -495,7 +603,7 @@ function exportAlgCsv() {
   <a-drawer
     :open="algDetailModal.open"
     placement="right"
-    :width="640"
+    :width="680"
     :closable="false"
     destroy-on-close
     @close="algDetailModal.open = false"
@@ -504,17 +612,64 @@ function exportAlgCsv() {
       <div v-if="algDetailModal.log" style="display:flex;flex-direction:column;gap:8px;width:100%">
         <div class="row between">
           <div class="row" style="gap:8px">
-            <span class="mono" style="font-weight:700">{{ algDetailModal.log.id }}</span>
-            <span class="tag info">{{ algDetailModal.log.batchId }}</span>
+            <span class="mono" style="font-weight:700">{{ algDetailModal.log.code }}</span>
+            <a-button size="small" type="text" @click="copyText(algDetailModal.log!.code)">复制</a-button>
+            <span class="tag info">{{ algDetailModal.log.stage_label || algDetailModal.log.stage }}</span>
           </div>
           <button type="button" class="icon-btn" aria-label="关闭" @click="algDetailModal.open = false">
             <AppIcon name="x" />
           </button>
         </div>
+        <div class="row" style="gap:8px">
+          <StatusBadge
+            :kind="procStateKind(algDetailModal.log.state)"
+            :text="algDetailModal.log.state_label || algDetailModal.log.state"
+          />
+          <span class="tag" :class="algDetailModal.log.level === 'INFO' ? 'good' : algDetailModal.log.level === 'WARN' ? 'warn' : 'crit'">
+            {{ algDetailModal.log.level }}
+          </span>
+          <span v-if="algDetailModal.log.target" class="mono muted" style="font-size:12.5px">{{ algDetailModal.log.target }}</span>
+        </div>
       </div>
     </template>
-    <div v-if="algDetailModal.log" style="display:flex;flex-direction:column;gap:16px">
-      <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#a5f3fc;border-radius:6px;font-size:12px">{{ algDetailModal.log.details || algDetailModal.log.message }}</pre>
+    <div v-if="algDetailModal.log" style="display:flex;flex-direction:column;gap:14px">
+      <div v-if="algDetailModal.loading" class="muted" style="font-size:12.5px">正在加载完整日志输出…</div>
+      <div class="detail-grid">
+        <div class="detail-row"><span class="k">处理对象</span><span class="v mono">{{ algDetailModal.log.target || '—' }}</span></div>
+        <div class="detail-row"><span class="k">关联批次</span><span class="v mono">{{ algDetailModal.log.batch_code || '—' }}</span></div>
+        <div class="detail-row"><span class="k">处理节点</span><span class="v mono">{{ algDetailModal.log.node || '—' }}</span></div>
+        <div class="detail-row"><span class="k">执行次数 / 进度</span><span class="v num">第 {{ algDetailModal.log.attempt || 1 }} 次 · {{ algDetailModal.log.progress ?? 0 }}%</span></div>
+        <div class="detail-row"><span class="k">记录时间</span><span class="v num">{{ fmtLogTime(algDetailModal.log.time) }}</span></div>
+        <div class="detail-row"><span class="k">执行耗时</span><span class="v num">{{ fmtDuration(algDetailModal.log.duration_ms) }}</span></div>
+        <div class="detail-row"><span class="k">开始时间</span><span class="v num">{{ fmtLogTime(algDetailModal.log.started_at) }}</span></div>
+        <div class="detail-row"><span class="k">结束时间</span><span class="v num">{{ fmtLogTime(algDetailModal.log.finished_at) }}</span></div>
+        <div v-if="algDetailModal.log.error_code" class="detail-row" style="grid-column: span 2">
+          <span class="k">错误码</span><span class="v mono" style="color:#FF9C9C">{{ algDetailModal.log.error_code }}</span>
+        </div>
+        <div class="detail-row" style="grid-column: span 2">
+          <span class="k">执行摘要</span><span class="v">{{ algDetailModal.log.message || '—' }}</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="row between" style="margin-bottom:6px">
+          <span style="font-size:12px;color:var(--muted)">完整处理输出</span>
+          <a-button
+            v-if="algDetailModal.log.details || algDetailModal.log.message"
+            size="small"
+            type="text"
+            @click="copyText(algDetailModal.log!.details || algDetailModal.log!.message)"
+          >
+            复制输出
+          </a-button>
+        </div>
+        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#a5f3fc;border-radius:6px;font-size:12px;max-height:340px">{{ algDetailModal.log.details || algDetailModal.log.message || '暂无输出' }}</pre>
+      </div>
+
+      <div v-if="formatJson(algDetailModal.log.result)" class="field">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">原始结果数据 (Result)</div>
+        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#cbd5e1;border-radius:6px;font-size:12px">{{ formatJson(algDetailModal.log.result) }}</pre>
+      </div>
     </div>
   </a-drawer>
 </template>

@@ -57,3 +57,73 @@ export const logsApi = {
     return `/api/v1/audit-logs/export${q ? '?' + q : ''}`
   },
 }
+
+export interface ProcLogOption {
+  value: string
+  label: string
+}
+
+export interface ProcLogOptionsOut {
+  stages: ProcLogOption[]
+  levels: ProcLogOption[]
+}
+
+export interface ProcLogItem {
+  id: number
+  code: string
+  batch_id?: number | null
+  batch_code?: string | null
+  episode_id?: number | null
+  import_job_id?: number | null
+  target?: string | null
+  stage: string
+  stage_label: string
+  pipeline_stage?: number | null
+  node?: string | null
+  level: 'INFO' | 'WARN' | 'ERROR' | (string & {})
+  state: string
+  state_label: string
+  attempt: number
+  progress: number
+  time: string
+  started_at?: string | null
+  finished_at?: string | null
+  duration_ms?: number | null
+  message: string
+}
+
+export interface ProcLogDetail extends ProcLogItem {
+  details: string
+  error_code?: string | null
+  result?: any
+}
+
+export interface ProcLogPageResult {
+  items: ProcLogItem[]
+  total: number
+  page: number
+  size: number
+  pages?: number
+}
+
+export const procLogsApi = {
+  list: (params?: {
+    keyword?: string
+    level?: string
+    stage?: string
+    state?: string
+    batch_id?: number
+    start?: string
+    end?: string
+    page?: number
+    size?: number
+    sort?: string
+  }) => api.get<ProcLogPageResult>('/proc-logs', params),
+  getOptions: () => api.get<ProcLogOptionsOut>('/proc-logs/options'),
+  get: (id: number) => api.get<ProcLogDetail>(`/proc-logs/${id}`),
+  exportUrl: (params?: Record<string, any>) => {
+    const q = new URLSearchParams(params).toString()
+    return `/api/v1/proc-logs/export${q ? '?' + q : ''}`
+  },
+}
+

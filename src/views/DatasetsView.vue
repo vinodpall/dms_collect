@@ -11,7 +11,7 @@ import type { BadgeKind } from '@/constants'
 
 const options = ref<DatasetOptionOut[]>([])
 const optionsLoading = ref(false)
-const activeId = ref<number | null>(null)
+const activeId = ref<number | undefined>(undefined)
 
 const exportStatus = ref<ExportStatusOut | null>(null)
 const listLoading = ref(false)
@@ -20,13 +20,28 @@ const submittingRowId = ref<number | null>(null)
 
 const q = ref('')
 const stateFilter = ref<'all' | 'none' | 'active' | 'ok' | 'failed'>('all')
+const page = ref(1)
 const selectedRowKeys = ref<number[]>([])
 
 const activeDataset = computed(() => options.value.find((d) => d.id === activeId.value) || null)
 const exportEnabled = computed(() => exportStatus.value?.enabled !== false)
 const allItems = computed(() => exportStatus.value?.items || [])
-
 const exportableItems = computed(() => allItems.value.filter((it) => it.exportable))
+
+const datasetOpts = computed(() =>
+  options.value.map((d) => ({
+    value: d.id,
+    label: `${d.name} (${d.code})`,
+  }))
+)
+
+const pageDesc = computed(() => {
+  if (!exportStatus.value) return '查看可入集数据条目并一键转换导出训练数据集'
+  const parts = [`共 ${exportStatus.value.total} 条可入集，已导出 ${exportStatus.value.exported} 条`]
+  if (exportStatus.value.active > 0) parts.push(`导出中 ${exportStatus.value.active} 条`)
+  if (exportStatus.value.output_root) parts.push(`输出目录：${exportStatus.value.output_root}`)
+  return parts.join(' · ')
+})
 
 const filteredRows = computed(() => {
   const kw = q.value.trim().toLowerCase()
@@ -50,16 +65,20 @@ const filteredRows = computed(() => {
   })
 })
 
+watch([q, stateFilter], () => {
+  page.value = 1
+})
+
 const columns = computed(() => {
   const cols: any[] = [
-    { title: '数据条目', key: 'file', width: 240, ellipsis: true },
-    { title: '导出状态', key: 'state', width: 170 },
-    { title: '标注 / 帧数', key: 'labeled', width: 150 },
-    { title: '输出位置', key: 'output', width: 250, ellipsis: true },
-    { title: '提示信息', key: 'messages', width: 220 },
+    { title: '数据条目', key: 'file', width: 230, ellipsis: true, align: 'center' as const },
+    { title: '导出状态', key: 'state', width: 170, align: 'center' as const },
+    { title: '标注 / 帧数', key: 'labeled', width: 145, align: 'center' as const },
+    { title: '输出位置', key: 'output', ellipsis: true, align: 'center' as const },
+    { title: '提示信息', key: 'messages', width: 210, ellipsis: true, align: 'center' as const },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 92, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 95, align: 'center' as const })
   }
   return cols
 })
@@ -125,7 +144,7 @@ async function loadOptions() {
     if (options.value.length && (activeId.value == null || !options.value.some((d) => d.id === activeId.value))) {
       activeId.value = options.value[0].id
     } else if (!options.value.length) {
-      activeId.value = null
+      activeId.value = undefined
       exportStatus.value = null
     }
   } catch (err: any) {
@@ -149,7 +168,6 @@ async function loadExports(silent = false) {
     const res = await datasetsApi.getExports(targetId)
     if (activeId.value !== targetId) return
     exportStatus.value = res
-    // 清理已不再可导出的勾选项
     const exportableSet = new Set((res?.items || []).filter((i) => i.exportable).map((i) => i.episode_id))
     selectedRowKeys.value = selectedRowKeys.value.filter((id) => exportableSet.has(id))
     syncPoll()
@@ -197,6 +215,7 @@ watch(activeId, () => {
   selectedRowKeys.value = []
   q.value = ''
   stateFilter.value = 'all'
+  page.value = 1
   stopPoll()
   loadExports(false)
 })
@@ -219,91 +238,54 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PageHead title="数据集管理" desc="查看数据集可入集数据、一键转换导出训练数据集并实时追踪进度" />
-
-  <!-- 数据集切换栏 -->
-  <div class="ds-bar">
-    <div class="ds-tabs">
-      <button
-        v-for="ds in options"
-        :key="ds.id"
-        type="button"
-        class="ds-tab"
-        :class="{ active: ds.id === activeId }"
-        @click="activeId = ds.id"
-      >
-        <b>{{ ds.name }}</b>
-        <span class="mono">{{ ds.code }}</span>
-      </button>
-      <span v-if="!optionsLoading && !options.length" class="muted" style="font-size:13px">暂无可用数据集</span>
-    </div>
-    <a-button size="small" :loading="optionsLoading || listLoading" @click="activeId ? loadExports(false) : loadOptions()">
-      <template #icon><AppIcon name="refresh" size="sm" /></template>
-      刷新
+  <PageHead title="数据集管理" :desc="pageDesc">
+    <a-button :loading="optionsLoading || listLoading" @click="activeId ? loadExports(false) : loadOptions()">
+      <AppIcon name="refresh" size="sm" />
+      <span>刷新</span>
     </a-button>
-  </div>
+    <template v-if="exportEnabled && activeDataset">
+      <a-button v-if="selectedRowKeys.length" :loading="submitting" @click="runExport(selectedRowKeys)">
+        导出所选 ({{ selectedRowKeys.length }})
+      </a-button>
+      <a-button
+        type="primary"
+        :disabled="!exportableItems.length || submitting"
+        :loading="submitting"
+        @click="runExport()"
+      >
+        一键导出全部 ({{ exportableItems.length }})
+      </a-button>
+    </template>
+  </PageHead>
 
-  <!-- 汇总 KPI -->
-  <div v-if="exportStatus" class="pp-kpis">
-    <div class="pp-kpi" style="--k:#2ED3E6">
-      <small>可入集数据</small>
-      <b>{{ exportStatus.total }}<em>条</em></b>
-      <span class="bar" />
-    </div>
-    <div class="pp-kpi" style="--k:#45E3A8">
-      <small>已导出</small>
-      <b>{{ exportStatus.exported }}<em>条</em></b>
-      <span class="bar" />
-    </div>
-    <div class="pp-kpi" style="--k:#4C8DFF">
-      <small>
-        排队 / 导出中
-        <span v-if="exportStatus.active > 0" class="ds-live-dot" />
-      </small>
-      <b>{{ exportStatus.active }}<em>条</em></b>
-      <span class="bar" />
-    </div>
-    <div class="pp-kpi ds-root-kpi" style="--k:#FFC15C">
-      <small>导出根目录</small>
-      <div class="ds-root-val">
-        <span class="mono ds-root-path" :title="exportStatus.output_root || '未配置'">
-          {{ exportStatus.output_root || '—' }}
-        </span>
-        <button
-          v-if="exportStatus.output_root"
-          type="button"
-          class="ds-copy-btn"
-          title="复制导出根目录"
-          @click="copyText(exportStatus.output_root, '导出根目录')"
-        >
-          复制
-        </button>
-      </div>
-      <span class="bar" />
-    </div>
-  </div>
-
-  <!-- 未启用导出提示 -->
   <div v-if="exportStatus && !exportStatus.enabled" class="ds-disabled-tip">
-    当前服务器未配置数据导出功能（<code>enabled: false</code>），仅可查看已有记录，导出入口已隐藏。
+    当前服务器未配置数据导出功能，仅可查看已有记录。
   </div>
 
-  <!-- 数据条目导出表格 -->
   <div class="card">
     <div class="toolbar">
       <a-input
         v-model:value="q"
         class="grow"
         allow-clear
-        placeholder="搜索文件名、录制目录、输出路径或提示信息"
+        placeholder="搜索文件名、录制目录、输出路径"
         aria-label="搜索导出数据条目"
       >
         <template #prefix><AppIcon name="search" /></template>
       </a-input>
 
       <a-select
+        v-model:value="activeId"
+        style="width:200px"
+        placeholder="选择数据集"
+        aria-label="选择数据集"
+        :loading="optionsLoading"
+        :options="datasetOpts"
+      />
+
+      <a-select
         v-model:value="stateFilter"
-        style="width:150px"
+        style="width:145px"
         aria-label="导出状态筛选"
         :options="[
           { value: 'all', label: '全部状态' },
@@ -313,26 +295,6 @@ onBeforeUnmount(() => {
           { value: 'failed', label: '导出失败' },
         ]"
       />
-
-      <template v-if="exportEnabled && activeDataset">
-        <a-button
-          v-if="selectedRowKeys.length"
-          type="primary"
-          ghost
-          :loading="submitting"
-          @click="runExport(selectedRowKeys)"
-        >
-          导出所选 ({{ selectedRowKeys.length }})
-        </a-button>
-        <a-button
-          type="primary"
-          :disabled="!exportableItems.length || submitting"
-          :loading="submitting"
-          @click="runExport()"
-        >
-          一键导出全部未导出 ({{ exportableItems.length }})
-        </a-button>
-      </template>
     </div>
 
     <a-table
@@ -343,9 +305,12 @@ onBeforeUnmount(() => {
       :data-source="filteredRows"
       :row-selection="rowSelection"
       :pagination="{
-        pageSize: 12,
+        current: page,
+        pageSize: 10,
         showSizeChanger: false,
+        hideOnSinglePage: false,
         showTotal: (n: number) => `共 ${n} 条数据`,
+        onChange: (p: number) => { page = p },
       }"
     >
       <template #bodyCell="{ column, record }">
@@ -401,7 +366,7 @@ onBeforeUnmount(() => {
 
         <div v-else-if="column.key === 'messages'" class="ds-msg-cell">
           <template v-if="record.messages && record.messages.length">
-            <div v-for="(m, idx) in record.messages" :key="idx" class="ds-msg-item">{{ m }}</div>
+            <div v-for="(m, idx) in record.messages" :key="idx" class="ds-msg-item" :title="m">{{ m }}</div>
           </template>
           <span v-else class="muted">—</span>
         </div>
@@ -426,7 +391,7 @@ onBeforeUnmount(() => {
       <template #emptyText>
         <EmptyState
           icon="db"
-          :title="activeDataset ? '当前数据集下暂无符合条件的可入集数据' : '请先选择一个数据集'"
+          :title="activeDataset ? '当前数据集下暂无符合条件的可入集数据' : '暂无可用数据集'"
           :desc="q || stateFilter !== 'all' ? '可尝试清空搜索或切换状态筛选' : '通过审核的数据条目会自动出现在这里'"
         >
           <a-button v-if="q || stateFilter !== 'all'" size="small" @click="q = ''; stateFilter = 'all'">重置筛选</a-button>
@@ -437,81 +402,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ds-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.ds-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.ds-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: rgba(18, 36, 58, 0.72);
-  color: var(--muted);
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, color 0.15s;
-}
-.ds-tab b {
-  font-size: 13px;
-  font-weight: 600;
-}
-.ds-tab span {
-  font-size: 11px;
-  opacity: 0.78;
-}
-.ds-tab:hover {
-  border-color: rgba(var(--glow), 0.48);
-  color: var(--text);
-}
-.ds-tab.active {
-  border-color: var(--cyan);
-  background: linear-gradient(90deg, rgba(var(--glow), 0.22), rgba(var(--glow), 0.06));
-  color: #fff;
-}
-
-.ds-live-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #2ED3E6;
-  box-shadow: 0 0 8px #2ED3E6;
-  animation: ds-pulse 1.4s ease-in-out infinite;
-}
-@keyframes ds-pulse {
-  50% { opacity: 0.3; }
-}
-
-.ds-root-kpi .ds-root-val {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.ds-root-path {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ds-disabled-tip {
-  margin-bottom: 14px;
-  padding: 9px 14px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
   border-radius: 6px;
   background: rgba(255, 193, 92, 0.12);
   border: 1px solid rgba(255, 193, 92, 0.36);
@@ -541,9 +434,12 @@ onBeforeUnmount(() => {
 .ds-state-cell {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 4px;
 }
 .ds-prog-wrap {
+  width: 100%;
+  max-width: 140px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -567,6 +463,7 @@ onBeforeUnmount(() => {
 .ds-sub-txt {
   font-size: 11.5px;
   color: var(--muted);
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -574,6 +471,7 @@ onBeforeUnmount(() => {
 .ds-err-txt {
   font-size: 11.5px;
   color: #FF9C9C;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -582,7 +480,7 @@ onBeforeUnmount(() => {
 .ds-label-cell {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 3px;
 }
 .ds-tag {
@@ -607,12 +505,13 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .ds-out-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  max-width: 100%;
 }
 .ds-out-path {
-  flex: 1;
   min-width: 0;
   font-size: 12px;
   color: var(--text);
@@ -637,11 +536,16 @@ onBeforeUnmount(() => {
 .ds-msg-cell {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 3px;
 }
 .ds-msg-item {
   font-size: 12px;
   color: #FFD996;
   line-height: 1.35;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
