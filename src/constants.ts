@@ -43,7 +43,6 @@ export const PAGE_META: Record<PageKey, { title: string; icon: string }> = {
 export const UNWIRED_PAGES: ReadonlySet<PageKey> = new Set<PageKey>([
   'dashboard',
   'monitor',
-  'datasets',
   'storage',
 ])
 
