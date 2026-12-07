@@ -72,16 +72,16 @@ watch([q, stateFilter], () => {
 
 const columns = computed(() => {
   const cols: any[] = [
-    { title: '数据条目', key: 'file', width: 225, ellipsis: true, align: 'left' as const },
-    { title: '导出状态', key: 'state', width: 132, align: 'center' as const },
-    { title: '标注', key: 'labeled', width: 96, align: 'center' as const },
-    { title: '帧数 / 片段', key: 'stats', width: 120, align: 'center' as const },
-    { title: '输出位置', key: 'output', ellipsis: true, align: 'left' as const },
-    { title: '完成时间', key: 'finished', width: 152, align: 'center' as const },
-    { title: '状态说明', key: 'remark', width: 215, ellipsis: true, align: 'left' as const },
+    { title: '数据条目', key: 'file', width: 205, ellipsis: true, align: 'left' as const },
+    { title: '导出状态', key: 'state', width: 126, align: 'center' as const },
+    { title: '标注', key: 'labeled', width: 90, align: 'center' as const },
+    { title: '帧数 / 片段', key: 'stats', width: 112, align: 'center' as const },
+    { title: '输出位置', key: 'output', width: 225, ellipsis: true, align: 'left' as const },
+    { title: '完成时间', key: 'finished', width: 148, align: 'center' as const },
+    { title: '状态说明', key: 'remark', align: 'left' as const },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 82, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 88, align: 'center' as const })
   }
   return cols
 })
@@ -333,10 +333,9 @@ onBeforeUnmount(() => {
     >
       <template #bodyCell="{ column, record }">
         <!-- 数据条目 -->
-        <div v-if="column.key === 'file'" class="ds-file-cell">
-          <span class="ds-id-pill mono">#{{ record.episode_id }}</span>
+        <template v-if="column.key === 'file'">
           <span class="ds-file-name" :title="record.file_name">{{ record.file_name }}</span>
-        </div>
+        </template>
 
         <!-- 导出状态：统一单行胶囊，进行中时内置底边进度条 -->
         <div v-else-if="column.key === 'state'" class="ds-state-cell">
@@ -372,31 +371,30 @@ onBeforeUnmount(() => {
           <span v-else class="muted">—</span>
         </template>
 
-        <!-- 输出位置 -->
-        <div v-else-if="column.key === 'output'" class="ds-out-row">
-          <template v-if="record.output_path">
-            <span class="mono ds-out-path" :title="record.output_path">{{ record.output_path }}</span>
-            <button type="button" class="ds-copy-btn" @click="copyText(record.output_path, '输出路径')">复制</button>
-          </template>
+        <!-- 输出位置（点击路径即可复制） -->
+        <template v-else-if="column.key === 'output'">
+          <a-tooltip v-if="record.output_path" :title="`点击复制：${record.output_path}`" placement="topLeft">
+            <span class="mono ds-out-path" @click="copyText(record.output_path, '输出路径')">{{ record.output_path }}</span>
+          </a-tooltip>
           <span v-else class="muted">—</span>
-        </div>
+        </template>
 
         <!-- 完成时间 -->
         <template v-else-if="column.key === 'finished'">
           <span class="mono ds-time">{{ fmtTime(record.finished_at) }}</span>
         </template>
 
-        <!-- 状态说明（统一承接失败原因 / 当前阶段 / 提示） -->
+        <!-- 状态说明（最多两行展示，悬浮看全文） -->
         <template v-else-if="column.key === 'remark'">
           <a-tooltip v-if="getRemark(record).text" :title="getRemark(record).full" placement="topLeft">
             <span class="ds-remark" :class="getRemark(record).kind">
-              {{ getRemark(record).text }}
+              {{ getRemark(record).full }}
             </span>
           </a-tooltip>
           <span v-else class="muted">—</span>
         </template>
 
-        <!-- 操作 -->
+        <!-- 操作（避免与导出状态重复写“已导出/导出中”） -->
         <div v-else-if="column.key === 'action'">
           <a-button
             v-if="record.exportable"
@@ -408,9 +406,15 @@ onBeforeUnmount(() => {
           >
             {{ record.state === 'failed' || record.state === 'timeout' ? '重试' : '导出' }}
           </a-button>
-          <span v-else class="muted" style="font-size:12px">
-            {{ record.state === 'ok' ? '已导出' : record.state === 'running' || record.state === 'queued' ? '导出中' : '不可导出' }}
-          </span>
+          <a-button
+            v-else-if="record.state === 'ok' && record.output_path"
+            size="small"
+            type="link"
+            @click="copyText(record.output_path, '输出路径')"
+          >
+            复制路径
+          </a-button>
+          <span v-else class="muted">—</span>
         </div>
       </template>
 
@@ -438,23 +442,9 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
 }
 
-.ds-file-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.ds-id-pill {
-  flex: none;
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(var(--glow), 0.1);
-  border: 1px solid rgba(var(--glow), 0.22);
-  color: var(--muted);
-}
 .ds-file-name {
-  min-width: 0;
+  display: block;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--text);
   overflow: hidden;
@@ -537,33 +527,18 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.ds-out-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 .ds-out-path {
-  flex: 1;
-  min-width: 0;
+  display: block;
   font-size: 12px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.ds-copy-btn {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 4px;
-  border: 1px solid rgba(var(--glow), 0.35);
-  background: rgba(var(--glow), 0.1);
-  color: var(--accent-text);
-  font-size: 11px;
   cursor: pointer;
+  transition: color 0.15s;
 }
-.ds-copy-btn:hover {
-  background: rgba(var(--glow), 0.22);
+.ds-out-path:hover {
+  color: var(--cyan);
 }
 
 .ds-time {
@@ -573,11 +548,14 @@ onBeforeUnmount(() => {
 }
 
 .ds-remark {
-  display: block;
-  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
   cursor: help;
 }
 .ds-remark.err {
