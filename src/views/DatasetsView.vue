@@ -57,6 +57,7 @@ const filteredRows = computed(() => {
       it.output_path || '',
       String(it.episode_id),
       it.state_label,
+      it.error_msg || '',
       ...(it.messages || []),
     ]
       .join(' ')
@@ -71,14 +72,16 @@ watch([q, stateFilter], () => {
 
 const columns = computed(() => {
   const cols: any[] = [
-    { title: '数据条目', key: 'file', width: 230, ellipsis: true, align: 'center' as const },
-    { title: '导出状态', key: 'state', width: 170, align: 'center' as const },
-    { title: '标注 / 帧数', key: 'labeled', width: 145, align: 'center' as const },
-    { title: '输出位置', key: 'output', ellipsis: true, align: 'center' as const },
-    { title: '提示信息', key: 'messages', width: 210, ellipsis: true, align: 'center' as const },
+    { title: '数据条目', key: 'file', width: 225, ellipsis: true, align: 'left' as const },
+    { title: '导出状态', key: 'state', width: 132, align: 'center' as const },
+    { title: '标注', key: 'labeled', width: 96, align: 'center' as const },
+    { title: '帧数 / 片段', key: 'stats', width: 120, align: 'center' as const },
+    { title: '输出位置', key: 'output', ellipsis: true, align: 'left' as const },
+    { title: '完成时间', key: 'finished', width: 152, align: 'center' as const },
+    { title: '状态说明', key: 'remark', width: 215, ellipsis: true, align: 'left' as const },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 95, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 82, align: 'center' as const })
   }
   return cols
 })
@@ -104,9 +107,24 @@ function stateKind(state: string): BadgeKind {
 }
 
 function fmtTime(raw?: string | null) {
-  if (!raw) return ''
+  if (!raw) return '—'
   const s = String(raw)
   return s.includes('T') ? s.replace('T', ' ').slice(0, 19) : s.slice(0, 19)
+}
+
+/** 统一归纳每行的状态说明（失败原因 / 正在执行的步骤 / 后端提示） */
+function getRemark(r: ExportItemOut): { kind: 'err' | 'info' | 'warn' | ''; text: string; full: string } {
+  if (r.error_msg) {
+    return { kind: 'err', text: r.error_msg, full: r.error_msg }
+  }
+  if ((r.state === 'running' || r.state === 'queued') && r.progress_text) {
+    return { kind: 'info', text: r.progress_text, full: r.progress_text }
+  }
+  if (r.messages && r.messages.length) {
+    const text = r.messages.length > 1 ? `${r.messages[0]}（共 ${r.messages.length} 条提示）` : r.messages[0]
+    return { kind: 'warn', text, full: r.messages.join('\n') }
+  }
+  return { kind: '', text: '', full: '' }
 }
 
 async function copyText(text?: string | null, label = '路径') {
@@ -314,63 +332,71 @@ onBeforeUnmount(() => {
       }"
     >
       <template #bodyCell="{ column, record }">
+        <!-- 数据条目 -->
         <div v-if="column.key === 'file'" class="ds-file-cell">
-          <div class="ds-file-name" :title="record.file_name">{{ record.file_name }}</div>
-          <div class="ds-file-sub mono">
-            <span>#{{ record.episode_id }}</span>
-            <template v-if="record.recording"> · {{ record.recording }}</template>
-          </div>
+          <span class="ds-id-pill mono">#{{ record.episode_id }}</span>
+          <span class="ds-file-name" :title="record.file_name">{{ record.file_name }}</span>
         </div>
 
+        <!-- 导出状态：统一单行胶囊，进行中时内置底边进度条 -->
         <div v-else-if="column.key === 'state'" class="ds-state-cell">
-          <StatusBadge :kind="stateKind(record.state)" :text="record.state_label" />
-          <div v-if="record.state === 'running' || record.state === 'queued'" class="ds-prog-wrap">
-            <div class="ds-prog-track">
-              <div class="ds-prog-fill" :style="{ width: `${Math.min(100, Math.max(0, record.progress || 0))}%` }" />
-            </div>
-            <span class="ds-prog-txt mono">{{ record.progress || 0 }}%</span>
+          <div v-if="record.state === 'running' || record.state === 'queued'" class="ds-prog-pill">
+            <span class="ds-prog-pill-top">
+              <i class="ds-prog-dot" />
+              <span>{{ record.state_label }}</span>
+              <b class="mono">{{ record.progress || 0 }}%</b>
+            </span>
+            <span class="ds-prog-pill-bar">
+              <span class="ds-prog-pill-fill" :style="{ width: `${Math.min(100, Math.max(0, record.progress || 0))}%` }" />
+            </span>
           </div>
-          <div v-if="record.progress_text && (record.state === 'running' || record.state === 'queued')" class="ds-sub-txt" :title="record.progress_text">
-            {{ record.progress_text }}
-          </div>
-          <div v-if="record.error_msg" class="ds-err-txt" :title="record.error_msg">
-            {{ record.error_msg }}
-          </div>
+          <StatusBadge v-else :kind="stateKind(record.state)" :text="record.state_label" />
         </div>
 
-        <div v-else-if="column.key === 'labeled'" class="ds-label-cell">
-          <template v-if="record.labeled === true">
-            <span class="ds-tag ok">已带标注</span>
-          </template>
-          <template v-else-if="record.labeled === false">
-            <span class="ds-tag warn" title="转换成功但未匹配到标注文件，按未标注导出">未带标注</span>
-          </template>
+        <!-- 标注情况 -->
+        <template v-else-if="column.key === 'labeled'">
+          <span v-if="record.labeled === true" class="ds-tag ok">已带标注</span>
+          <a-tooltip v-else-if="record.labeled === false" title="转换成功，但未匹配到标注文件，已按未标注导出">
+            <span class="ds-tag warn">未带标注</span>
+          </a-tooltip>
           <span v-else class="muted">—</span>
-          <div v-if="record.segment_count != null || record.total_frames != null" class="ds-sub-txt mono">
-            <template v-if="record.segment_count != null">{{ record.segment_count }} 段</template>
-            <template v-if="record.segment_count != null && record.total_frames != null"> · </template>
+        </template>
+
+        <!-- 帧数 / 片段 -->
+        <template v-else-if="column.key === 'stats'">
+          <span v-if="record.total_frames != null || record.segment_count != null" class="mono ds-stats">
             <template v-if="record.total_frames != null">{{ record.total_frames }} 帧</template>
-          </div>
-        </div>
+            <template v-if="record.total_frames != null && record.segment_count != null"> / </template>
+            <template v-if="record.segment_count != null">{{ record.segment_count }} 段</template>
+          </span>
+          <span v-else class="muted">—</span>
+        </template>
 
-        <div v-else-if="column.key === 'output'" class="ds-output-cell">
+        <!-- 输出位置 -->
+        <div v-else-if="column.key === 'output'" class="ds-out-row">
           <template v-if="record.output_path">
-            <div class="ds-out-row">
-              <span class="mono ds-out-path" :title="record.output_path">{{ record.output_path }}</span>
-              <button type="button" class="ds-copy-btn" @click="copyText(record.output_path, '输出路径')">复制</button>
-            </div>
-            <div v-if="record.finished_at" class="ds-sub-txt mono">{{ fmtTime(record.finished_at) }}</div>
+            <span class="mono ds-out-path" :title="record.output_path">{{ record.output_path }}</span>
+            <button type="button" class="ds-copy-btn" @click="copyText(record.output_path, '输出路径')">复制</button>
           </template>
           <span v-else class="muted">—</span>
         </div>
 
-        <div v-else-if="column.key === 'messages'" class="ds-msg-cell">
-          <template v-if="record.messages && record.messages.length">
-            <div v-for="(m, idx) in record.messages" :key="idx" class="ds-msg-item" :title="m">{{ m }}</div>
-          </template>
-          <span v-else class="muted">—</span>
-        </div>
+        <!-- 完成时间 -->
+        <template v-else-if="column.key === 'finished'">
+          <span class="mono ds-time">{{ fmtTime(record.finished_at) }}</span>
+        </template>
 
+        <!-- 状态说明（统一承接失败原因 / 当前阶段 / 提示） -->
+        <template v-else-if="column.key === 'remark'">
+          <a-tooltip v-if="getRemark(record).text" :title="getRemark(record).full" placement="topLeft">
+            <span class="ds-remark" :class="getRemark(record).kind">
+              {{ getRemark(record).text }}
+            </span>
+          </a-tooltip>
+          <span v-else class="muted">—</span>
+        </template>
+
+        <!-- 操作 -->
         <div v-else-if="column.key === 'action'">
           <a-button
             v-if="record.exportable"
@@ -413,19 +439,24 @@ onBeforeUnmount(() => {
 }
 
 .ds-file-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
+.ds-id-pill {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(var(--glow), 0.1);
+  border: 1px solid rgba(var(--glow), 0.22);
+  color: var(--muted);
+}
 .ds-file-name {
+  min-width: 0;
   font-weight: 500;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ds-file-sub {
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -433,56 +464,54 @@ onBeforeUnmount(() => {
 
 .ds-state-cell {
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: 4px;
 }
-.ds-prog-wrap {
-  width: 100%;
-  max-width: 140px;
+.ds-prog-pill {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 102px;
+  padding: 3px 8px 4px;
+  border-radius: 5px;
+  background: rgba(46, 211, 230, 0.12);
+  border: 1px solid rgba(46, 211, 230, 0.34);
+}
+.ds-prog-pill-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: #8BEFFF;
 }
-.ds-prog-track {
-  flex: 1;
+.ds-prog-dot {
+  width: 5px;
   height: 5px;
-  border-radius: 3px;
-  background: rgba(43, 74, 109, 0.65);
+  border-radius: 50%;
+  background: #2ED3E6;
+  flex: none;
+}
+.ds-prog-pill-top b {
+  font-weight: 600;
+  font-size: 11px;
+}
+.ds-prog-pill-bar {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(12, 27, 45, 0.7);
   overflow: hidden;
 }
-.ds-prog-fill {
+.ds-prog-pill-fill {
+  display: block;
   height: 100%;
   background: linear-gradient(90deg, #17BFD4, #45E3A8);
   transition: width 0.3s ease;
 }
-.ds-prog-txt {
-  font-size: 11px;
-  color: var(--cyan);
-}
-.ds-sub-txt {
-  font-size: 11.5px;
-  color: var(--muted);
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ds-err-txt {
-  font-size: 11.5px;
-  color: #FF9C9C;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-.ds-label-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-}
 .ds-tag {
   display: inline-block;
   font-size: 11.5px;
@@ -497,21 +526,25 @@ onBeforeUnmount(() => {
 }
 .ds-tag.warn {
   color: #FFC15C;
-  background: rgba(255, 193, 92, 0.16);
-  border: 1px solid rgba(255, 193, 92, 0.48);
+  background: rgba(255, 193, 92, 0.15);
+  border: 1px solid rgba(255, 193, 92, 0.45);
+  cursor: help;
 }
 
-.ds-output-cell {
+.ds-stats {
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.ds-out-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
-.ds-out-row {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
-}
 .ds-out-path {
+  flex: 1;
   min-width: 0;
   font-size: 12px;
   color: var(--text);
@@ -521,7 +554,7 @@ onBeforeUnmount(() => {
 }
 .ds-copy-btn {
   flex: none;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 4px;
   border: 1px solid rgba(var(--glow), 0.35);
   background: rgba(var(--glow), 0.1);
@@ -533,19 +566,27 @@ onBeforeUnmount(() => {
   background: rgba(var(--glow), 0.22);
 }
 
-.ds-msg-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-}
-.ds-msg-item {
+.ds-time {
   font-size: 12px;
-  color: #FFD996;
-  line-height: 1.35;
-  max-width: 200px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ds-remark {
+  display: block;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: help;
+}
+.ds-remark.err {
+  color: #FF9C9C;
+}
+.ds-remark.warn {
+  color: #FFD996;
+}
+.ds-remark.info {
+  color: #8BEFFF;
 }
 </style>
