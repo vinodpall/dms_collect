@@ -8,7 +8,6 @@ import BatchTable from '@/components/pipeline/BatchTable.vue'
 import BatchModal from '@/components/pipeline/BatchModal.vue'
 import { usePipeline } from '@/stores/pipeline'
 import { useSession } from '@/stores/session'
-import { NO_PERM } from '@/constants'
 import { toast } from '@/composables/toast'
 
 const pl = usePipeline()
@@ -18,7 +17,6 @@ const stage = ref<number | null>(null)
 const q = ref('')
 const openId = ref<number | null>(null)
 const retryingId = ref<number | null>(null)
-const retryingAll = ref(false)
 const modalRef = ref<InstanceType<typeof BatchModal> | null>(null)
 
 const rows = computed(() => {
@@ -26,10 +24,6 @@ const rows = computed(() => {
   return pl.batches.filter((b) => !k || (b.id + ' ' + b.task + ' ' + b.sceneName + ' ' + b.datasetName).toLowerCase().includes(k))
 })
 const tblRows = computed(() => rows.value.filter((b) => stage.value === null || b.stage === stage.value))
-
-async function refresh() {
-  await pl.refreshAll()
-}
 
 async function retry(id: number) {
   const target = pl.batches.find((b) => b.numericId === id)
@@ -47,41 +41,30 @@ async function retry(id: number) {
   }
 }
 
-async function retryAll() {
-  retryingAll.value = true
-  try {
-    const res = await pl.retryAllFailed()
-    if (!res.batch_count && !res.episode_count) {
-      toast('当前没有失败的批次')
-    } else {
-      toast(`已重新提交 ${res.batch_count} 个批次，共 ${res.episode_count} 条失败数据`)
-    }
-    if (openId.value !== null) {
-      modalRef.value?.reload()
-    }
-  } catch (err: any) {
-    toast(err?.message || '批量重试失败', { type: 'warn' })
-  } finally {
-    retryingAll.value = false
+let timer: ReturnType<typeof setInterval> | undefined
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible' && openId.value === null) {
+    pl.refreshAll(undefined, true)
   }
 }
 
-let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   pl.refreshAll()
   timer = setInterval(() => {
-    if (openId.value === null && pl.batches.some((b) => b.state === 'running')) {
-      pl.refreshAll()
+    if (document.visibilityState === 'visible' && openId.value === null) {
+      pl.refreshAll(undefined, true)
     }
-  }, 10000)
+  }, 8000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 <template>
-  <PageHead title="数据处理流水线" desc="原始数据 → 数据标准化 → 手动标注 → 标注校验 → 格式转换 → 入库发布；当前采用自动化 + 手动处理">
-    <a-button :loading="pl.loading" @click="refresh"><AppIcon name="refresh" />刷新</a-button>
-    <a-button :disabled="!mayEdit || retryingAll" :loading="retryingAll" :title="mayEdit ? undefined : NO_PERM" @click="retryAll"><AppIcon name="refresh" />重试全部失败</a-button>
-  </PageHead>
+  <PageHead title="数据处理流水线" />
   <StageSummary v-model:stage="stage" />
   <BatchBoard :rows="rows" @open="openId = $event" />
   <div class="card">

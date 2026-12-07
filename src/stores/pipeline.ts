@@ -158,9 +158,9 @@ export const usePipeline = defineStore('pipeline', () => {
     return batches.value.some((b) => b.stage === i && isFailedBatch(b))
   }
 
-  async function fetchOverview(): Promise<PipelineOverview | null> {
+  async function fetchOverview(silent = false): Promise<PipelineOverview | null> {
     if (!getToken()) return null
-    loadingOverview.value = true
+    if (!silent) loadingOverview.value = true
     try {
       const data = await pipelineApi.overview()
       overview.value = data
@@ -169,13 +169,13 @@ export const usePipeline = defineStore('pipeline', () => {
       console.warn('[pipeline] 获取流水线总览失败', err)
       return null
     } finally {
-      loadingOverview.value = false
+      if (!silent) loadingOverview.value = false
     }
   }
 
-  async function fetchBatches(params?: PipelineBatchListParams): Promise<Batch[]> {
+  async function fetchBatches(params?: PipelineBatchListParams, silent = false): Promise<Batch[]> {
     if (!getToken()) return []
-    loadingBatches.value = true
+    if (!silent) loadingBatches.value = true
     try {
       const res = await pipelineApi.listBatches({ page: 1, size: 100, sort: '-created_at', ...params })
       const items = (res?.items || []).map(mapBatch)
@@ -186,12 +186,12 @@ export const usePipeline = defineStore('pipeline', () => {
       console.warn('[pipeline] 获取批次列表失败', err)
       return batches.value
     } finally {
-      loadingBatches.value = false
+      if (!silent) loadingBatches.value = false
     }
   }
 
-  async function refreshAll(params?: PipelineBatchListParams): Promise<void> {
-    await Promise.all([fetchOverview(), fetchBatches(params)])
+  async function refreshAll(params?: PipelineBatchListParams, silent = false): Promise<void> {
+    await Promise.all([fetchOverview(silent), fetchBatches(params, silent)])
   }
 
   async function fetchBatchDetail(numericId: number): Promise<PipelineBatchDetail | null> {
