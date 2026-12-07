@@ -257,23 +257,14 @@ onBeforeUnmount(() => {
 
 <template>
   <PageHead title="数据集管理" :desc="pageDesc">
-    <a-button :loading="optionsLoading || listLoading" @click="activeId ? loadExports(false) : loadOptions()">
-      <AppIcon name="refresh" size="sm" />
-      <span>刷新</span>
+    <a-button
+      v-if="exportEnabled && activeDataset && selectedRowKeys.length"
+      type="primary"
+      :loading="submitting"
+      @click="runExport(selectedRowKeys)"
+    >
+      导出所选 ({{ selectedRowKeys.length }})
     </a-button>
-    <template v-if="exportEnabled && activeDataset">
-      <a-button v-if="selectedRowKeys.length" :loading="submitting" @click="runExport(selectedRowKeys)">
-        导出所选 ({{ selectedRowKeys.length }})
-      </a-button>
-      <a-button
-        type="primary"
-        :disabled="!exportableItems.length || submitting"
-        :loading="submitting"
-        @click="runExport()"
-      >
-        一键导出全部 ({{ exportableItems.length }})
-      </a-button>
-    </template>
   </PageHead>
 
   <div v-if="exportStatus && !exportStatus.enabled" class="ds-disabled-tip">
@@ -282,16 +273,7 @@ onBeforeUnmount(() => {
 
   <div class="card">
     <div class="toolbar">
-      <a-input
-        v-model:value="q"
-        class="grow"
-        allow-clear
-        placeholder="搜索文件名、录制目录、输出路径"
-        aria-label="搜索导出数据条目"
-      >
-        <template #prefix><AppIcon name="search" /></template>
-      </a-input>
-
+      <span class="muted" style="font-size:12.5px;white-space:nowrap">当前数据集：</span>
       <a-select
         v-model:value="activeId"
         style="width:200px"
@@ -313,6 +295,16 @@ onBeforeUnmount(() => {
           { value: 'failed', label: '导出失败' },
         ]"
       />
+
+      <a-input
+        v-model:value="q"
+        class="grow"
+        allow-clear
+        placeholder="搜索文件名、录制目录、输出路径"
+        aria-label="搜索导出数据条目"
+      >
+        <template #prefix><AppIcon name="search" /></template>
+      </a-input>
     </div>
 
     <a-table

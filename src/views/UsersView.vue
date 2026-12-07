@@ -220,7 +220,6 @@ const columns = [
 
   <div class="card">
     <div class="toolbar">
-      <a-input v-model:value="st.q" class="grow" allow-clear placeholder="搜索姓名、账号、部门、邮箱" aria-label="搜索用户"><template #prefix><AppIcon name="search" /></template></a-input>
       <a-select v-model:value="st.role" style="width:150px" aria-label="按角色筛选" :options="[{ value: 'all', label: '全部角色' }, ...roleOpts]" />
       <a-select
         v-model:value="st.s"
@@ -232,6 +231,7 @@ const columns = [
           { value: 'off', label: '停用' },
         ]"
       />
+      <a-input v-model:value="st.q" class="grow" allow-clear placeholder="搜索姓名、账号、部门、邮箱" aria-label="搜索用户"><template #prefix><AppIcon name="search" /></template></a-input>
     </div>
     <a-table
       row-key="id"

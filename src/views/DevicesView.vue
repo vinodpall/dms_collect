@@ -291,15 +291,6 @@ async function saveStation() {
   <template v-if="activeTab === 'devices'">
     <div class="card">
       <div class="toolbar">
-        <a-input
-          v-model:value="st.q"
-          class="grow"
-          allow-clear
-          placeholder="搜索设备名称、编号、位置、序列号"
-          aria-label="搜索设备"
-        >
-          <template #prefix><AppIcon name="search" /></template>
-        </a-input>
         <a-select
           v-model:value="st.station"
           style="width:150px"
@@ -334,6 +325,15 @@ async function saveStation() {
             { value: 'fault', label: '故障' },
           ]"
         />
+        <a-input
+          v-model:value="st.q"
+          class="grow"
+          allow-clear
+          placeholder="搜索设备名称、编号、位置、序列号"
+          aria-label="搜索设备"
+        >
+          <template #prefix><AppIcon name="search" /></template>
+        </a-input>
       </div>
       <a-table
         row-key="id"
@@ -382,14 +382,6 @@ async function saveStation() {
   <template v-else-if="activeTab === 'stations'">
     <div class="card">
       <div class="toolbar">
-        <a-input
-          v-model:value="stationSearch"
-          class="grow"
-          allow-clear
-          placeholder="搜索工位名称、编号代码、IP 或备注"
-        >
-          <template #prefix><AppIcon name="search" /></template>
-        </a-input>
         <a-select
           v-model:value="stationStatus"
           style="width:140px"
@@ -400,6 +392,14 @@ async function saveStation() {
             { value: 'offline', label: '离线断连' },
           ]"
         />
+        <a-input
+          v-model:value="stationSearch"
+          class="grow"
+          allow-clear
+          placeholder="搜索工位名称、编号代码、IP 或备注"
+        >
+          <template #prefix><AppIcon name="search" /></template>
+        </a-input>
       </div>
 
       <div v-if="paginatedStations.length" class="stations-grid">

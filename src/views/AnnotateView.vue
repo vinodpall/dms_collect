@@ -586,7 +586,6 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
 <template>
   <PageHead title="标注工作台" desc="从任务池领取数据后，按子任务切分时间区间；提交前自动自检">
     <div class="row" style="gap:8px">
-      <span class="muted" style="margin-right:4px">任务池 {{ poolCount }} 条 · 我的待处理 {{ minePending }} 条</span>
       <a-button @click="openHistory"><AppIcon name="clock" size="sm" />提交历史</a-button>
     </div>
   </PageHead>

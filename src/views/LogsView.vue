@@ -40,9 +40,9 @@ const auditCols = [
   { title: '操作人', key: 'user', width: 105, ellipsis: true, align: 'center' as const },
   { title: '业务模块', key: 'moduleName', width: 105, ellipsis: true, align: 'center' as const },
   { title: '操作动作', key: 'action', width: 115, ellipsis: true, align: 'center' as const },
-  { title: '目标对象', key: 'target', ellipsis: true, align: 'center' as const },
+  { title: '目标对象', key: 'target', width: 140, ellipsis: true, align: 'center' as const },
   { title: '状态', key: 'status', width: 90, align: 'center' as const },
-  { title: '业务说明', key: 'summary', width: 190, ellipsis: true, align: 'center' as const },
+  { title: '业务说明', key: 'summary', ellipsis: true, align: 'center' as const },
   { title: '操作', key: 'act', width: 80, align: 'center' as const },
 ]
 
@@ -384,6 +384,15 @@ async function exportAlgCsv() {
   <template v-if="activeMainTab === 'audit'">
     <div class="card">
       <div class="toolbar">
+        <a-select v-model:value="filterModule" style="width:150px" aria-label="业务模块" :options="moduleOptions" />
+
+        <a-select v-model:value="filterStatus" style="width:130px" aria-label="执行状态">
+          <a-select-option value="all">全部状态</a-select-option>
+          <a-select-option value="success">成功</a-select-option>
+          <a-select-option value="warn">警告</a-select-option>
+          <a-select-option value="failed">失败</a-select-option>
+        </a-select>
+
         <a-input
           v-model:value="search"
           class="grow"
@@ -393,15 +402,6 @@ async function exportAlgCsv() {
         >
           <template #prefix><AppIcon name="search" /></template>
         </a-input>
-
-        <a-select v-model:value="filterModule" style="width:150px" aria-label="业务模块" :options="moduleOptions" />
-
-        <a-select v-model:value="filterStatus" style="width:130px" aria-label="执行状态">
-          <a-select-option value="all">全部状态</a-select-option>
-          <a-select-option value="success">成功</a-select-option>
-          <a-select-option value="warn">警告</a-select-option>
-          <a-select-option value="failed">失败</a-select-option>
-        </a-select>
       </div>
 
       <a-table
@@ -461,16 +461,6 @@ async function exportAlgCsv() {
   <template v-else-if="activeMainTab === 'pipeline'">
     <div class="card">
       <div class="toolbar">
-        <a-input
-          v-model:value="algSearch"
-          class="grow"
-          allow-clear
-          placeholder="搜索日志编号 (ALG-...) / 批次号 / 数据名 / 处理节点 / 失败原因"
-          aria-label="搜索算法处理日志"
-        >
-          <template #prefix><AppIcon name="search" /></template>
-        </a-input>
-
         <a-select v-model:value="algFilterLevel" style="width:140px" aria-label="日志级别">
           <a-select-option value="all">全部级别</a-select-option>
           <a-select-option v-for="opt in algLevelOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
@@ -480,6 +470,16 @@ async function exportAlgCsv() {
           <a-select-option value="all">全部处理阶段</a-select-option>
           <a-select-option v-for="opt in algStageOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
         </a-select>
+
+        <a-input
+          v-model:value="algSearch"
+          class="grow"
+          allow-clear
+          placeholder="搜索日志编号 (ALG-...) / 批次号 / 数据名 / 处理节点 / 失败原因"
+          aria-label="搜索算法处理日志"
+        >
+          <template #prefix><AppIcon name="search" /></template>
+        </a-input>
 
         <a-button :loading="procLoading" @click="loadProcLogs">
           <AppIcon name="refresh" size="sm" />

@@ -397,11 +397,11 @@ onMounted(() => {
   <!-- 采集历史：真实 GET /api/v1/episodes -->
   <div v-if="tab === 'hist'" class="card">
     <div class="toolbar">
-      <a-input v-model:value="epQuery.keyword" class="grow" allow-clear placeholder="搜索文件名关键词" aria-label="搜索采集历史"><template #prefix><AppIcon name="search" /></template></a-input>
       <a-select v-model:value="epQuery.source" style="width:130px" aria-label="来源" :options="EP_SRC_OPTS" />
       <a-select v-model:value="epQuery.sceneId" style="width:140px" aria-label="场景" :options="EP_SCENE_OPTS" />
       <a-select v-model:value="epQuery.verdict" style="width:130px" aria-label="校验结论" :options="EP_VERDICT_OPTS" />
       <a-select v-model:value="epQuery.hasPreview" style="width:130px" aria-label="预览状态" :options="EP_PREVIEW_OPTS" />
+      <a-input v-model:value="epQuery.keyword" class="grow" allow-clear placeholder="搜索文件名关键词" aria-label="搜索采集历史"><template #prefix><AppIcon name="search" /></template></a-input>
       <a-button :loading="epLoading" @click="fetchEpisodes"><AppIcon name="refresh" size="sm" />刷新</a-button>
     </div>
     <a-table
@@ -501,9 +501,9 @@ onMounted(() => {
   <!-- 采集任务 -->
   <div v-else class="card">
     <div class="toolbar">
-      <a-input v-model:value="st.q" class="grow" allow-clear placeholder="搜索任务编号、名称、操作员" aria-label="搜索任务"><template #prefix><AppIcon name="search" /></template></a-input>
       <a-select v-model:value="st.scen" style="width:150px" aria-label="场景" :options="SCEN_OPTS" />
       <a-select v-model:value="st.status" style="width:140px" aria-label="状态" :options="STATUS_OPTS" />
+      <a-input v-model:value="st.q" class="grow" allow-clear placeholder="搜索任务编号、名称、操作员" aria-label="搜索任务"><template #prefix><AppIcon name="search" /></template></a-input>
     </div>
     <div v-if="selected.length" class="bulkbar">
       <span>已选 {{ selected.length }} 项</span>

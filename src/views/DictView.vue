@@ -440,11 +440,11 @@ function wordCountOfScene(sceneKey: string) {
     <template v-if="view === 'log'">
       <div class="card">
         <div class="toolbar">
+          <a-select v-model:value="logOp" style="width:130px" aria-label="操作类型" :options="[{ value: 'all', label: '全部操作' }, ...OPS.map((v) => ({ value: v, label: v }))]" />
+          <a-select v-model:value="logBy" style="width:130px" aria-label="操作人" :options="byOpts" />
           <a-input v-model:value="logQ" class="grow" allow-clear placeholder="搜索词条或内容" aria-label="搜索操作记录">
             <template #prefix><AppIcon name="search" /></template>
           </a-input>
-          <a-select v-model:value="logOp" style="width:130px" aria-label="操作类型" :options="[{ value: 'all', label: '全部操作' }, ...OPS.map((v) => ({ value: v, label: v }))]" />
-          <a-select v-model:value="logBy" style="width:130px" aria-label="操作人" :options="byOpts" />
         </div>
         <a-table
           :data-source="logs"
@@ -489,9 +489,6 @@ function wordCountOfScene(sceneKey: string) {
     <template v-else>
       <div class="card">
         <div class="toolbar">
-          <a-input v-model:value="q" class="grow" allow-clear placeholder="搜索名称、编码、别名" aria-label="搜索词条">
-            <template #prefix><AppIcon name="search" /></template>
-          </a-input>
           <a-select
             v-model:value="scen"
             style="width:160px"
@@ -508,6 +505,9 @@ function wordCountOfScene(sceneKey: string) {
               { value: 'abnormal', label: '异常子任务' },
             ]"
           />
+          <a-input v-model:value="q" class="grow" allow-clear placeholder="搜索名称、编码、别名" aria-label="搜索词条">
+            <template #prefix><AppIcon name="search" /></template>
+          </a-input>
         </div>
         <a-table
           :data-source="rows"
@@ -575,9 +575,6 @@ function wordCountOfScene(sceneKey: string) {
   <template v-else-if="mainTab === 'scenes'">
     <div class="card">
       <div class="toolbar">
-        <a-input v-model:value="sceneSearch" class="grow" allow-clear placeholder="搜索场景名称、短名、标识或文件代号" aria-label="搜索采集场景">
-          <template #prefix><AppIcon name="search" /></template>
-        </a-input>
         <a-select
           v-model:value="sceneStatus"
           style="width:140px"
@@ -588,6 +585,9 @@ function wordCountOfScene(sceneKey: string) {
             { value: 'disabled', label: '已停用' },
           ]"
         />
+        <a-input v-model:value="sceneSearch" class="grow" allow-clear placeholder="搜索场景名称、短名、标识或文件代号" aria-label="搜索采集场景">
+          <template #prefix><AppIcon name="search" /></template>
+        </a-input>
       </div>
 
       <div v-if="paginatedScenes.length" class="scenes-grid">
