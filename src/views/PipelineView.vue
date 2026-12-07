@@ -64,12 +64,12 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <PageHead title="数据处理流水线" />
+  <PageHead title="数据处理流水线" desc="原始数据 → 数据标准化 → 手动标注 → 标注校验 → 格式转换 → 入库发布；当前采用自动化 + 手动处理" />
   <StageSummary v-model:stage="stage" />
   <BatchBoard :rows="rows" @open="openId = $event" />
   <div class="card">
     <div class="card-head">
-      <div><h2>批次列表</h2><div class="sub">点击一行查看批次详情与处理日志</div></div>
+      <div><a-tooltip title="点击一行查看批次详情与处理日志" placement="right"><h2 style="display:inline-block;cursor:help">批次列表</h2></a-tooltip></div>
       <div class="input-wrap" style="width: 240px">
         <AppIcon name="search" />
         <input v-model="q" class="input" type="search" placeholder="搜索批次、任务、场景" aria-label="搜索批次" />

@@ -348,8 +348,9 @@ onBeforeUnmount(() => {
     <div class="card">
       <div class="card-head">
         <div>
-          <h2>多模态时间戳同步误差</h2>
-          <div class="sub">多目视频、IMU、六维力觉与关节角时间戳对齐，目标 ≤ {{ cfg.sync }} ms</div>
+          <a-tooltip :title="`多目视频、IMU、六维力觉与关节角时间戳对齐，目标 ≤ ${cfg.sync} ms`" placement="right">
+            <h2 style="display:inline-block;cursor:help">多模态时间戳同步误差</h2>
+          </a-tooltip>
         </div>
         <div>
           <StatusBadge :kind="last > cfg.sync ? 'crit' : 'good'" :text="`当前偏差 ${last} ms`" />
@@ -363,8 +364,9 @@ onBeforeUnmount(() => {
     <div class="card">
       <div class="card-head">
         <div>
-          <h2>实时通道告警与事件</h2>
-          <div class="sub">{{ openCount ? openCount + ' 条未确认告警' : '所有传感器流运转正常' }}</div>
+          <a-tooltip :title="openCount ? openCount + ' 条未确认告警' : '所有传感器流运转正常'" placement="right">
+            <h2 style="display:inline-block;cursor:help">实时通道告警与事件</h2>
+          </a-tooltip>
         </div>
       </div>
       <div class="card-body">

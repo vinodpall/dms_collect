@@ -160,7 +160,7 @@ onMounted(async () => {
   <div v-if="!isAdmin" class="callout info"><AppIcon name="lock" /><span>当前角色只有查看权限，修改请联系系统管理员。</span></div>
 
   <div v-if="tab === 'ip'" class="card">
-    <div class="card-head"><div><h2>IP 白名单</h2><div class="sub">仅白名单内的地址可以访问平台</div></div><div class="row"><span class="muted">启用</span><a-switch :checked="settings.cfg.whitelistOn" :disabled="!isAdmin" aria-label="启用白名单" @change="toggleWl as never" /></div></div>
+    <div class="card-head"><div><a-tooltip title="仅白名单内的地址可以访问平台" placement="right"><h2 style="display:inline-block;cursor:help">IP 白名单</h2></a-tooltip></div><div class="row"><span class="muted">启用</span><a-switch :checked="settings.cfg.whitelistOn" :disabled="!isAdmin" aria-label="启用白名单" @change="toggleWl as never" /></div></div>
     <div class="card-body" style="display:flex;flex-direction:column;gap:16px">
       <a-form layout="vertical">
         <a-form-item label="添加地址" extra="支持单个 IPv4 或 CIDR 网段" :validate-status="wl.err ? 'error' : ''" :help="wl.err">
@@ -218,7 +218,7 @@ onMounted(async () => {
   <template v-else>
     <div class="grid g2">
       <div class="card">
-        <div class="card-head"><div><h2>质检阈值</h2><div class="sub">用于采集校验与实时告警阈值判定</div></div></div>
+        <div class="card-head"><div><a-tooltip title="用于采集校验与实时告警阈值判定" placement="right"><h2 style="display:inline-block;cursor:help">质检阈值</h2></a-tooltip></div></div>
         <div class="card-body"><a-form layout="vertical">
           <a-form-item label="数据完整率下限（%）" extra="低于该值的数据会被隔离" :validate-status="bad.integrity ? 'error' : ''" :help="bad.integrity ? '请输入 90–100' : ''"><a-input-number v-model:value="draft.integrity" :step="0.1" :disabled="!isAdmin" style="width:100%" /></a-form-item>
           <a-form-item label="时间同步误差上限（ms）" extra="多模态通道之间的时间戳偏差" :validate-status="bad.sync ? 'error' : ''" :help="bad.sync ? '请输入 1–100' : ''"><a-input-number v-model:value="draft.sync" :step="0.5" :disabled="!isAdmin" style="width:100%" /></a-form-item>
@@ -226,7 +226,7 @@ onMounted(async () => {
         </a-form></div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h2>文件命名</h2><div class="sub">可用变量：{任务} {日期} {序号} {操作员}</div></div></div>
+        <div class="card-head"><div><a-tooltip title="可用变量：{任务} {日期} {序号} {操作员}" placement="right"><h2 style="display:inline-block;cursor:help">文件命名</h2></a-tooltip></div></div>
         <div class="card-body" style="display:flex;flex-direction:column;gap:16px">
           <a-form layout="vertical"><a-form-item label="命名模板" :validate-status="bad.naming ? 'error' : ''" :help="bad.naming ? '模板至少包含 {任务} 和 {序号}' : ''"><a-input v-model:value="draft.naming" class="mono" :disabled="!isAdmin" /></a-form-item></a-form>
           <div class="field"><span class="label">预览</span><div class="mono" style="padding:10px 12px;border-radius:8px;background:var(--surface-3);overflow-wrap:anywhere">{{ preview }}</div></div>

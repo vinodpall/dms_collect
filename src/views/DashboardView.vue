@@ -101,7 +101,7 @@ const goals = [{ name: '轮毂气密性检测', v: 2106, t: 5000 }, { name: '防
   <div class="grid g-main">
     <div class="card">
       <div class="card-head">
-        <div><h2>采集趋势</h2><div class="sub">{{ trendSub }}</div></div>
+        <div><a-tooltip :title="trendSub" placement="right"><h2 style="display:inline-block;cursor:help">采集趋势</h2></a-tooltip></div>
         <div class="legend">
           <button v-for="s in series" :key="s.key" type="button" :aria-pressed="!hidden[s.key]" @click="toggleSeries(s.key)"><i :style="{ background: s.color }" />{{ s.name }}</button>
         </div>
@@ -111,7 +111,7 @@ const goals = [{ name: '轮毂气密性检测', v: 2106, t: 5000 }, { name: '防
       </div>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>采集目标</h2><div class="sub">每类 5,000 条，合计 1 万条以上</div></div></div>
+      <div class="card-head"><div><a-tooltip title="每类 5,000 条，合计 1 万条以上" placement="right"><h2 style="display:inline-block;cursor:help">采集目标</h2></a-tooltip></div></div>
       <div class="card-body" style="display:flex;flex-direction:column;gap:18px">
         <div v-for="g in goals" :key="g.name">
           <div class="row between" style="margin-bottom:8px"><b>{{ g.name }}</b><span class="num muted">{{ fmt(g.v) }} / {{ fmt(g.t) }} · {{ Math.round((g.v / g.t) * 100) }}%</span></div>
@@ -125,7 +125,7 @@ const goals = [{ name: '轮毂气密性检测', v: 2106, t: 5000 }, { name: '防
   <div class="grid g-main">
     <div class="card">
       <div class="card-head">
-        <div><h2>进行中的任务</h2><div class="sub">采集中、待开始和已暂停</div></div>
+        <div><a-tooltip title="采集中、待开始和已暂停" placement="right"><h2 style="display:inline-block;cursor:help">进行中的任务</h2></a-tooltip></div>
         <button type="button" class="btn ghost sm" @click="go('tasks')">全部任务 <AppIcon name="right" size="sm" /></button>
       </div>
       <div class="card-body">
@@ -140,7 +140,7 @@ const goals = [{ name: '轮毂气密性检测', v: 2106, t: 5000 }, { name: '防
       </div>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>待处理告警</h2><div class="sub">{{ openAlerts.length ? openAlerts.length + ' 条未确认' : '全部已确认' }}</div></div></div>
+      <div class="card-head"><div><a-tooltip :title="openAlerts.length ? openAlerts.length + ' 条未确认' : '全部已确认'" placement="right"><h2 style="display:inline-block;cursor:help">待处理告警</h2></a-tooltip></div></div>
       <div class="card-body">
         <div v-if="openAlerts.length" class="list-i">
           <div v-for="a in openAlerts" :key="a.id" class="li">
@@ -156,7 +156,7 @@ const goals = [{ name: '轮毂气密性检测', v: 2106, t: 5000 }, { name: '防
 
   <div class="card">
     <div class="card-head">
-      <div><h2>数据处理管线</h2><div class="sub">各阶段当前条数，点击进入处理流水线</div></div>
+      <div><a-tooltip title="各阶段当前条数，点击进入处理流水线" placement="right"><h2 style="display:inline-block;cursor:help">数据处理管线</h2></a-tooltip></div>
       <button type="button" class="btn ghost sm" @click="go('pipeline')">查看流水线 <AppIcon name="right" size="sm" /></button>
     </div>
     <div class="card-body">

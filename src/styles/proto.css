@@ -377,7 +377,7 @@
   .col { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 220px; }
   .col-h { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; font-weight: 600; }
   .col-h .c { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--surface-3); color: var(--muted); text-align: center; font-size: 12px; line-height: 22px; }
-  .col-b { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; max-height: 336px; overflow-y: auto; }
+  .col-b { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
   .bcard { padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; font-size: 12.5px; text-align: left; width: 100%; }
   .bcard:hover { border-color: var(--accent); }
   .bcard .id { font-family: var(--font-mono); font-size: 12px; }

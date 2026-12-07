@@ -244,10 +244,11 @@ onMounted(async () => {
       <div class="card-head r-perm-head">
         <div class="r-head-left">
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <h2>{{ role.name }}</h2>
+            <a-tooltip :title="role.all ? '系统管理员拥有全部权限，不可修改权限范围' : '未勾选页面时，该页面不会出现在菜单中；操作权限需先开放对应页面'" placement="right">
+              <h2 style="display:inline-block;cursor:help">{{ role.name }}</h2>
+            </a-tooltip>
             <StatusBadge v-if="role.builtin" kind="" text="内置" plain />
           </div>
-          <div class="sub">{{ role.all ? '系统管理员拥有全部权限，不可修改权限范围' : '未勾选页面时，该页面不会出现在菜单中；操作权限需先开放对应页面' }}</div>
         </div>
         <div class="r-head-right">
           <a-button size="small" :disabled="!mayEdit" :title="dis" @click="openEditInfo"><AppIcon name="pencil" size="sm" />编辑信息</a-button>

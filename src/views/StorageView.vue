@@ -37,7 +37,7 @@ const switches = [['backup', '自动备份', '每日 02:00 增量备份到备份
   </div>
 
   <div class="card">
-    <div class="card-head"><div><h2>分区使用情况</h2><div class="sub">条形内部填充表示已使用</div></div></div>
+    <div class="card-head"><div><a-tooltip title="条形内部填充表示已使用" placement="right"><h2 style="display:inline-block;cursor:help">分区使用情况</h2></a-tooltip></div></div>
     <div class="card-body" style="display:flex;flex-direction:column;gap:18px">
       <div class="stack" aria-label="分区容量占比"><div v-for="p in PARTS" :key="p.k" :style="{ flex: p.cap }" :title="`${p.k} ${p.used} / ${p.cap} TB`"><i :style="{ width: p.used / p.cap * 100 + '%', background: p.c }" /></div></div>
       <div class="grid g3" style="gap:14px 20px">
@@ -51,7 +51,7 @@ const switches = [['backup', '自动备份', '每日 02:00 增量备份到备份
 
   <div class="grid g-main">
     <div class="card">
-      <div class="card-head"><div><h2>冷热分层</h2><div class="sub">按最近访问时间自动迁移</div></div></div>
+      <div class="card-head"><div><a-tooltip title="按最近访问时间自动迁移" placement="right"><h2 style="display:inline-block;cursor:help">冷热分层</h2></a-tooltip></div></div>
       <a-table :pagination="false" row-key="t" :data-source="[{ t: 'hot' }, { t: 'warm' }, { t: 'cold' }]" :columns="[{ title: '层级', key: 'lv', width: 80, align: 'center' }, { title: '介质', key: 'media', align: 'center' }, { title: '规则', key: 'rule', align: 'center' }, { title: '占用', key: 'size', align: 'center' }]">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'lv'"><StatusBadge :kind="record.t === 'hot' ? 'info' : record.t === 'warm' ? 'warn' : ''" :text="record.t === 'hot' ? '热' : record.t === 'warm' ? '温' : '冷'" /></template>
@@ -62,7 +62,7 @@ const switches = [['backup', '自动备份', '每日 02:00 增量备份到备份
       </a-table>
     </div>
     <div class="card">
-      <div class="card-head"><div><h2>生命周期策略</h2><div class="sub">修改后需保存才会生效</div></div></div>
+      <div class="card-head"><div><a-tooltip title="修改后需保存才会生效" placement="right"><h2 style="display:inline-block;cursor:help">生命周期策略</h2></a-tooltip></div></div>
       <div class="card-body" style="display:flex;flex-direction:column;gap:16px">
         <a-form layout="vertical"><a-form-item label="冷数据迁移阈值（天）" extra="范围 7–365 天" :validate-status="daysOk ? '' : 'error'" :help="daysOk ? '' : '请输入 7–365 之间的整数'"><a-input-number v-model:value="draft.coldDays" :min="0" :max="999" :disabled="!mayEdit" style="width:100%" /></a-form-item></a-form>
         <div v-for="s in switches" :key="s[0]" class="row between"><div><b>{{ s[1] }}</b><div class="muted" style="font-size:12.5px">{{ s[2] }}</div></div><a-switch v-model:checked="draft[s[0]]" :disabled="!mayEdit" :aria-label="s[1]" /></div>
