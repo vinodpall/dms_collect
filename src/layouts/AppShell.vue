@@ -3,70 +3,73 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandMark from '@/components/BrandMark.vue'
-import PageSkeleton from '@/components/PageSkeleton.vue'
 import ConveyorBar from '@/components/ConveyorBar.vue'
 import CommandPalette from './CommandPalette.vue'
-import { NAV_GROUPS, PAGE_META, UNWIRED_PAGES, type PageKey } from '@/constants'
+import { NAV_GROUPS, PAGE_META, type PageKey } from '@/constants'
 import { authApi, getToken } from '@/api'
 import { useSession } from '@/stores/session'
-import { useAlerts } from '@/stores/alerts'
 import { useDevices } from '@/stores/devices'
 import { usePipeline } from '@/stores/pipeline'
 import { useAnnotate } from '@/stores/annotate'
-import { useTasks } from '@/stores/tasks'
 import { useUi } from '@/stores/ui'
 import { toast } from '@/composables/toast'
-import { pad } from '@/utils'
 import '@/styles/shell.css'
 import '@/styles/collect.css'
 
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
-const alerts = useAlerts()
 const devicesStore = useDevices()
 const pipeline = usePipeline()
 const annotate = useAnnotate()
-const tasks = useTasks()
 const ui = useUi()
 
 const current = computed(() => (route.meta.page as PageKey) ?? 'dashboard')
-const groups = computed(() => NAV_GROUPS.map((g) => ({ g: g.g, items: g.items.filter((i) => session.allowed(i)) })).filter((g) => g.items.length))
+const groups = computed(() =>
+  NAV_GROUPS.map((g) => ({ g: g.g, items: g.items.filter((i) => session.allowed(i)) })).filter((g) => g.items.length)
+)
+const currentGroup = computed(() => NAV_GROUPS.find((g) => g.items.includes(current.value))?.g ?? '')
 const selected = computed(() => [current.value])
 
 function badge(id: PageKey): { n: number; soft: boolean } | null {
-  let n = 0, soft = false
-  if (id === 'monitor') n = alerts.openCount('monitor')
-  else if (id === 'pipeline') n = pipeline.failedCount()
+  let n = 0
+  let soft = false
+  if (id === 'pipeline') n = pipeline.failedCount()
   else if (id === 'annotate') { n = annotate.labelTodo(); soft = true }
   else if (id === 'review') { n = annotate.reviewTodo(); soft = true }
-  else if (id === 'tasks') { n = tasks.list.filter((t) => t.status === 'running').length; soft = true }
   else if (id === 'devices') n = devicesStore.list.filter((d) => d.st === 'fault').length
   return n ? { n, soft } : null
 }
-function go(k: string) { if (k !== current.value) router.push({ name: k }) }
+function go(k: string) {
+  if (k !== current.value) router.push({ name: k })
+}
 
 const bellOpen = ref(false)
-
-/** 切换页面时先显示骨架屏 */
-const loading = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
-watch(() => route.name, () => {
-  bellOpen.value = false
-  loading.value = true
-  clearTimeout(timer)
-  timer = setTimeout(() => { loading.value = false }, 240)
-}, { immediate: true })
 const content = ref<HTMLElement>()
-watch(loading, (v) => { if (!v && content.value) content.value.scrollTop = 0 })
+watch(
+  () => route.name,
+  () => {
+    bellOpen.value = false
+    if (content.value) content.value.scrollTop = 0
+  }
+)
 
 /** 账号被停用 / 角色权限变更 / 401 失效时及时生效 */
-watch(() => session.authed, (v) => { if (!v && route.name !== 'login') router.replace({ name: 'login' }) }, { immediate: true })
-watch(() => session.allowed(current.value), (v) => {
-  if (!session.authed || v) return
-  const first = (Object.keys(PAGE_META) as PageKey[]).find((k) => session.allowed(k))
-  if (first) router.replace({ name: first })
-})
+watch(
+  () => session.authed,
+  (v) => {
+    if (!v && route.name !== 'login') router.replace({ name: 'login' })
+  },
+  { immediate: true }
+)
+watch(
+  () => session.allowed(current.value),
+  (v) => {
+    if (!session.authed || v) return
+    const first = (Object.keys(PAGE_META) as PageKey[]).find((k) => session.allowed(k))
+    if (first) router.replace({ name: first })
+  }
+)
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || '')
 
@@ -122,7 +125,9 @@ async function markReadAll() {
   if (!unreadIds.length) return
   try {
     await authApi.readNotifications(unreadIds)
-    notifications.value.forEach((n) => { n.read = true })
+    notifications.value.forEach((n) => {
+      n.read = true
+    })
   } catch (err: any) {
     toast(err?.message || '标记已读失败', { type: 'warn' })
   }
@@ -152,13 +157,27 @@ async function logout() {
 
 /* 修改密码（对接 /auth/password） */
 const pw = reactive({ open: false, old: '', n1: '', n2: '', err: '', busy: false })
-function openPwd() { Object.assign(pw, { open: true, old: '', n1: '', n2: '', err: '', busy: false }) }
+function openPwd() {
+  Object.assign(pw, { open: true, old: '', n1: '', n2: '', err: '', busy: false })
+}
 async function savePwd() {
   pw.err = ''
-  if (!pw.old) { pw.err = '请输入当前密码'; return }
-  if (pw.n1.length < 8 || !/[A-Za-z]/.test(pw.n1) || !/\d/.test(pw.n1)) { pw.err = '新密码至少 8 位，且需同时包含字母和数字'; return }
-  if (pw.n1 !== pw.n2) { pw.err = '两次输入的新密码不一致'; return }
-  if (pw.n1 === pw.old) { pw.err = '新密码不能与当前密码相同'; return }
+  if (!pw.old) {
+    pw.err = '请输入当前密码'
+    return
+  }
+  if (pw.n1.length < 8 || !/[A-Za-z]/.test(pw.n1) || !/\d/.test(pw.n1)) {
+    pw.err = '新密码至少 8 位，且需同时包含字母和数字'
+    return
+  }
+  if (pw.n1 !== pw.n2) {
+    pw.err = '两次输入的新密码不一致'
+    return
+  }
+  if (pw.n1 === pw.old) {
+    pw.err = '新密码不能与当前密码相同'
+    return
+  }
   pw.busy = true
   try {
     await authApi.changePassword({ old_password: pw.old, new_password: pw.n1 })
@@ -200,7 +219,6 @@ async function checkHealth() {
         continue
       }
       const json = await res.json()
-      // 兼容标准 { code: 0, data: { status, ... } } 与 FastAPI 直出 { status, ... } 两种响应体
       if (json && typeof json.code === 'number' && json.code !== 0) {
         sysHealthy.value = false
         sysHealthTip.value = json.message || `健康检查返回错误码 ${json.code}`
@@ -230,7 +248,6 @@ async function checkHealth() {
     }
   }
 
-  // 若服务端未暴露 /api/v1/health（均返回 404），但认证态已登录或接口未出错，不误报异常
   if (lastReason.includes('404')) {
     sysHealthy.value = true
     sysHealthTip.value = '后端运行中（未启用 /health 探针）'
@@ -240,21 +257,28 @@ async function checkHealth() {
   }
 }
 
-const now = ref(new Date())
-let clock = 0
-const time = computed(() => [now.value.getHours(), now.value.getMinutes(), now.value.getSeconds()].map(pad).join(':'))
 function onKey(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ui.paletteOpen = true }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    ui.paletteOpen = true
+  }
 }
 onMounted(() => {
   document.addEventListener('keydown', onKey)
-  clock = window.setInterval(() => { now.value = new Date() }, 1000)
   fetchNotifications()
   checkHealth()
   if (session.user?.mustReset) toast('当前使用的是初始密码，请尽快在右上角修改密码', { type: 'warn' })
 })
-onBeforeUnmount(() => { clearTimeout(timer); clearInterval(clock); document.removeEventListener('keydown', onKey) })
-watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理平台' }, { immediate: true })
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKey)
+})
+watch(
+  current,
+  (p) => {
+    document.title = PAGE_META[p].title + ' · 数采管理平台'
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
@@ -262,21 +286,30 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理�
     <header class="pp-top">
       <div class="pp-brand" role="link" tabindex="0" @click="go('dashboard')" @keydown.enter="go('dashboard')">
         <BrandMark />
-        <div><b>数采管理平台</b><small>Data Collection</small></div>
+        <b>数采管理平台</b>
       </div>
       <i class="pp-sep" />
-      <div class="pp-mod"><b>{{ PAGE_META[current].title }}</b><small>DMS · 具身智能</small></div>
+      <nav class="pp-crumb" aria-label="当前位置">
+        <template v-if="currentGroup">
+          <span>{{ currentGroup }}</span>
+          <span class="pp-crumb-sep">/</span>
+        </template>
+        <span class="pp-crumb-cur">{{ PAGE_META[current].title }}</span>
+      </nav>
+
       <div class="pp-top-r">
         <ConveyorBar />
-        <button type="button" class="search-btn cl-search" aria-label="打开全局搜索" @click="ui.paletteOpen = true">
-          <AppIcon name="search" /><span>搜索页面、任务、数据集</span><kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
+        <button type="button" class="search-btn cl-search" aria-label="快速搜索跳转" @click="ui.paletteOpen = true">
+          <AppIcon name="search" size="sm" />
+          <span>快速跳转…</span>
+          <kbd>{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
         </button>
         <a-popover v-model:open="bellOpen" trigger="click" placement="bottomRight" :arrow="false" overlay-class-name="plain-pop">
           <template #content>
             <div style="width:360px;max-width:92vw">
               <div class="pop-head">
                 <span>通知</span>
-                <button v-if="unreadBellCount > 0" type="button" class="btn ghost sm" @click="markReadAll">全部标为已读</button>
+                <a-button v-if="unreadBellCount > 0" type="text" size="small" @click="markReadAll">全部标为已读</a-button>
               </div>
               <div style="max-height:380px;overflow:auto">
                 <div v-if="bellLoading" class="muted" style="padding:18px;text-align:center;font-size:12.5px">加载通知中…</div>
@@ -294,7 +327,6 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理�
             <AppIcon name="bell" /><span v-if="unreadBellCount" class="dot">{{ unreadBellCount }}</span>
           </button>
         </a-popover>
-        <span class="pp-clock">{{ time }}</span>
         <a-dropdown placement="bottomRight" :trigger="['click']" overlay-class-name="pp-user-drop">
           <div class="pp-user" role="button" tabindex="0">
             <span class="av">{{ session.info.init }}</span>
@@ -323,6 +355,7 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理�
         </a-dropdown>
       </div>
     </header>
+
     <div class="pp-body">
       <aside class="pp-side" :class="{ collapsed: session.collapsed }">
         <a-menu
@@ -333,41 +366,58 @@ watch(current, (p) => { document.title = PAGE_META[p].title + ' · 数采管理�
           @click="(e: any) => go(String(e.key))"
         >
           <a-menu-item-group v-for="g in groups" :key="g.g" :title="g.g">
-            <a-menu-item v-for="id in g.items" :key="id" :class="{ 'pp-menu-unwired': UNWIRED_PAGES.has(id) }">
-              <template #icon><AppIcon :name="PAGE_META[id].icon" /></template><span class="pp-menu-name">{{ PAGE_META[id].title }}</span><span v-if="badge(id)" class="pp-mbadge" :class="{ soft: badge(id)!.soft }">{{ badge(id)!.n }}</span>
+            <a-menu-item v-for="id in g.items" :key="id">
+              <template #icon><AppIcon :name="PAGE_META[id].icon" /></template>
+              <span class="pp-menu-name">{{ PAGE_META[id].title }}</span>
+              <span v-if="badge(id)" class="pp-mbadge" :class="{ soft: badge(id)!.soft }">{{ badge(id)!.n }}</span>
             </a-menu-item>
           </a-menu-item-group>
         </a-menu>
+
         <div class="pp-side-foot">
-          <a-tooltip :title="session.collapsed ? `${sysHealthy ? '系统运行正常' : '后端服务异常'} · ${sysHealthTip}` : sysHealthTip" placement="right">
+          <a-tooltip :title="`${sysHealthy ? '系统运行正常' : '后端服务异常'} · ${sysHealthTip}`" placement="right">
             <div class="pp-foot-status">
-              <i class="dot" :style="sysHealthy ? undefined : 'background:var(--crit);box-shadow:0 0 8px var(--crit)'" />
+              <i class="dot" :class="{ err: !sysHealthy }" />
               <span v-if="!session.collapsed" class="pp-foot-text">{{ sysHealthy ? '系统运行正常' : '后端服务异常' }}</span>
             </div>
           </a-tooltip>
-          <a-tooltip :title="session.collapsed ? '展开左侧菜单' : '收起左侧菜单'" placement="right">
-            <button
-              type="button"
-              class="pp-collapse-btn"
-              :aria-label="session.collapsed ? '展开左侧菜单' : '收起左侧菜单'"
-              :aria-expanded="!session.collapsed"
-              @click="session.toggleCollapsed()"
-            >
-              <AppIcon :name="session.collapsed ? 'unfold' : 'fold'" size="sm" />
-            </button>
-          </a-tooltip>
+          <div class="pp-foot-actions">
+            <a-tooltip :title="session.dark ? '切换为雾银浅色主题' : '切换为深色赛博主题'" placement="right">
+              <button
+                type="button"
+                class="pp-foot-btn"
+                :aria-label="session.dark ? '切换为雾银浅色主题' : '切换为深色赛博主题'"
+                @click="session.toggleTheme()"
+              >
+                <AppIcon :name="session.dark ? 'sun' : 'moon'" size="sm" />
+              </button>
+            </a-tooltip>
+            <a-tooltip :title="session.collapsed ? '展开左侧菜单' : '收起左侧菜单'" placement="right">
+              <button
+                type="button"
+                class="pp-foot-btn"
+                :aria-label="session.collapsed ? '展开左侧菜单' : '收起左侧菜单'"
+                :aria-expanded="!session.collapsed"
+                @click="session.toggleCollapsed()"
+              >
+                <AppIcon :name="session.collapsed ? 'unfold' : 'fold'" size="sm" />
+              </button>
+            </a-tooltip>
+          </div>
         </div>
       </aside>
+
       <main class="pp-main flush">
         <div ref="content" class="content cl-content" tabindex="-1">
-          <PageSkeleton v-if="loading" />
-          <router-view v-else v-slot="{ Component }">
+          <router-view v-slot="{ Component }">
             <div :key="String(route.name)" class="page"><component :is="Component" /></div>
           </router-view>
         </div>
       </main>
     </div>
+
     <CommandPalette />
+
     <a-modal v-model:open="pw.open" title="修改密码" ok-text="保存" cancel-text="取消" :confirm-loading="pw.busy" width="420px" @ok="savePwd">
       <a-form layout="vertical" style="margin-top:12px">
         <a-form-item label="当前密码"><a-input-password v-model:value="pw.old" autocomplete="current-password" /></a-form-item>

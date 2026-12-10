@@ -7,6 +7,7 @@ import { NAV_GROUPS } from '@/constants'
 import { authApi } from '@/api'
 import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
+import type { Anchor } from '@/components/login/hubLine'
 import '@/styles/login.css'
 
 const session = useSession()
@@ -35,7 +36,14 @@ async function submit() {
   loading.value = true
   const e = await session.login(f.u, f.p, f.remember)
   loading.value = false
-  if (e) { err.value = e; shake.value = false; requestAnimationFrame(() => { shake.value = true }); return }
+  if (e) {
+    err.value = e
+    shake.value = false
+    requestAnimationFrame(() => {
+      shake.value = true
+    })
+    return
+  }
   if (session.mustReset) {
     rf.oldPwd = f.p
     rf.newPwd = ''
@@ -56,10 +64,22 @@ async function submit() {
 
 async function submitReset() {
   rErr.value = ''
-  if (!rf.oldPwd) { rErr.value = '请输入当前临时密码'; return }
-  if (rf.newPwd.length < 6) { rErr.value = '新密码长度不能少于 6 位'; return }
-  if (rf.newPwd === rf.oldPwd) { rErr.value = '新密码不能与初始密码相同'; return }
-  if (rf.newPwd !== rf.confirmPwd) { rErr.value = '两次输入的新密码不一致'; return }
+  if (!rf.oldPwd) {
+    rErr.value = '请输入当前临时密码'
+    return
+  }
+  if (rf.newPwd.length < 6) {
+    rErr.value = '新密码长度不能少于 6 位'
+    return
+  }
+  if (rf.newPwd === rf.oldPwd) {
+    rErr.value = '新密码不能与初始密码相同'
+    return
+  }
+  if (rf.newPwd !== rf.confirmPwd) {
+    rErr.value = '两次输入的新密码不一致'
+    return
+  }
   rLoading.value = true
   try {
     const account = session.user?.u || f.u
@@ -75,7 +95,9 @@ async function submitReset() {
   } catch (e: any) {
     rErr.value = e?.message || '修改密码失败，请重试'
     shake.value = false
-    requestAnimationFrame(() => { shake.value = true })
+    requestAnimationFrame(() => {
+      shake.value = true
+    })
   } finally {
     rLoading.value = false
   }
@@ -92,25 +114,42 @@ async function cancelReset() {
 
 document.title = '登录 · 数采管理平台'
 
-/* ---------- 主视觉 ---------- */
+/* ---------- Three.js 产线主视觉与空间锚点 ---------- */
 const canvas = ref<HTMLCanvasElement>()
 const root = ref<HTMLElement>()
-const failed = ref(false)
+const anchorsReady = ref(false)
+const anchors = reactive<Record<Anchor, { x: number; y: number }>>({
+  test: { x: 0, y: 0 },
+  teleop: { x: 0, y: 0 },
+  umi: { x: 0, y: 0 },
+})
+const PINS: { key: Anchor; code: string; label: string }[] = [
+  { key: 'test', code: 'ST-01', label: '双臂灵巧手检测' },
+  { key: 'teleop', code: 'ST-02', label: 'VR 遥操作示教' },
+  { key: 'umi', code: 'ST-03', label: 'UMI 手持采集' },
+]
+
 let api: { dispose(): void } | null = null
 
 onMounted(async () => {
   if (!canvas.value) return
   try {
     const { createHubLine } = await import('@/components/login/hubLine')
-    const still = false // 与训练场一致：动效始终播放
     api = createHubLine(canvas.value, {
-      reserve: () => (root.value && root.value.clientWidth > 960 ? Math.min(330, root.value.clientWidth * 0.21) : 0),
-      onLayout: () => {},
-      still,
+      reserve: () => (root.value && root.value.clientWidth > 960 ? Math.min(460, root.value.clientWidth * 0.32) : 0),
+      onLayout: (pts) => {
+        Object.assign(anchors, pts)
+        anchorsReady.value = true
+      },
+      still: false,
     })
-  } catch (e) { console.warn('[login] 3D 场景初始化失败', e); failed.value = true }
+  } catch (e) {
+    console.warn('[login] 3D 场景初始化失败', e)
+  }
 })
-onBeforeUnmount(() => { api?.dispose() })
+onBeforeUnmount(() => {
+  api?.dispose()
+})
 </script>
 
 <template>
@@ -118,23 +157,33 @@ onBeforeUnmount(() => { api?.dispose() })
     <canvas ref="canvas" class="lg-canvas" aria-hidden="true" />
     <div class="lg-fx" aria-hidden="true" />
 
+    <!-- 3D 工位空间投影悬浮锚点（跟随视角微视差与拖拽实时投影） -->
+    <div v-if="anchorsReady" class="lg-pins" aria-hidden="true">
+      <div
+        v-for="p in PINS"
+        :key="p.key"
+        class="lg-pin"
+        :style="{ left: `${anchors[p.key].x}px`, top: `${anchors[p.key].y}px` }"
+      >
+        <span class="lg-pin-pill">
+          <i class="lg-pin-dot" />
+          <em class="lg-pin-code">{{ p.code }}</em>
+          <span>{{ p.label }}</span>
+        </span>
+        <i class="lg-pin-stem" />
+      </div>
+    </div>
+
     <header class="lg-brand">
       <BrandMark />
-      <div><h1>数采管理平台</h1><p>EMBODIED DATA COLLECTION</p></div>
+      <h1>数采管理平台</h1>
     </header>
-
-    <div class="lg-caption">
-      <h2>轮毂产线 · 具身数据采集示范站</h2>
-      <p>VR 遥操作与 UMI 手持采集并行，人手动作、机器人状态与多路视频同步录制，从采集到入库全流程可追溯。</p>
-    </div>
 
     <section class="lg-side">
       <!-- 首次登录强制修改初始密码 -->
       <form v-if="inResetMode" class="lg-card" novalidate @submit.prevent="submitReset">
-        <span class="cn tl" /><span class="cn tr" /><span class="cn bl" /><span class="cn br" />
         <div class="lg-card-head">
           <h2>修改初始密码</h2>
-          <p class="sub">账号 {{ session.user?.u }} 为首次登录，请先设置新密码后再登录系统</p>
         </div>
         <div v-if="rErr" class="lg-err" :class="{ shake }" role="alert"><AppIcon name="alert" size="sm" />{{ rErr }}</div>
         <label class="lg-field">
@@ -157,17 +206,15 @@ onBeforeUnmount(() => { api?.dispose() })
           </span>
         </label>
         <button type="submit" class="lg-go" :disabled="rLoading">{{ rLoading ? '提交中…' : '确认修改并返回登录' }}</button>
-        <div class="lg-row" style="justify-content:center;margin-top:4px">
+        <div class="lg-row" style="justify-content:center;margin-top:10px;margin-bottom:0">
           <button type="button" style="background:none;border:0;color:inherit;cursor:pointer;font-size:12.5px;text-decoration:underline" @click="cancelReset">返回切换账号</button>
         </div>
       </form>
 
       <!-- 常规账号登录 -->
       <form v-else class="lg-card" novalidate @submit.prevent="submit">
-        <span class="cn tl" /><span class="cn tr" /><span class="cn bl" /><span class="cn br" />
         <div class="lg-card-head">
           <h2>账号登录</h2>
-          <p class="sub">欢迎登录数采管理平台</p>
         </div>
         <div v-if="err" class="lg-err" :class="{ shake }" role="alert"><AppIcon name="alert" size="sm" />{{ err }}</div>
         <label class="lg-field">

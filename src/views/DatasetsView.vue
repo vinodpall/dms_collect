@@ -72,13 +72,13 @@ watch([q, stateFilter], () => {
 
 const columns = computed(() => {
   const cols: any[] = [
-    { title: '数据条目', key: 'file', width: 205, ellipsis: true, align: 'left' as const },
+    { title: '数据条目', key: 'file', width: 205, ellipsis: true },
     { title: '导出状态', key: 'state', width: 126, align: 'center' as const },
     { title: '标注', key: 'labeled', width: 90, align: 'center' as const },
-    { title: '帧数 / 片段', key: 'stats', width: 112, align: 'center' as const },
-    { title: '输出位置', key: 'output', width: 225, ellipsis: true, align: 'left' as const },
-    { title: '完成时间', key: 'finished', width: 148, align: 'center' as const },
-    { title: '状态说明', key: 'remark', align: 'left' as const },
+    { title: '帧数 / 片段', key: 'stats', width: 125 },
+    { title: '输出位置', key: 'output', width: 225, ellipsis: true },
+    { title: '完成时间', key: 'finished', width: 152 },
+    { title: '状态说明', key: 'remark' },
   ]
   if (exportEnabled.value) {
     cols.push({ title: '操作', key: 'action', width: 88, align: 'center' as const })
@@ -472,7 +472,7 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #2ED3E6;
+  background: var(--accent);
   flex: none;
 }
 .ds-prog-pill-top b {
@@ -484,13 +484,13 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 3px;
   border-radius: 2px;
-  background: rgba(12, 27, 45, 0.7);
+  background: var(--surface-3);
   overflow: hidden;
 }
 .ds-prog-pill-fill {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #17BFD4, #45E3A8);
+  background: var(--accent);
   transition: width 0.3s ease;
 }
 
@@ -502,14 +502,14 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 .ds-tag.ok {
-  color: #45E3A8;
-  background: rgba(69, 227, 168, 0.14);
-  border: 1px solid rgba(69, 227, 168, 0.38);
+  color: var(--good);
+  background: var(--good-soft);
+  border: 1px solid var(--line);
 }
 .ds-tag.warn {
-  color: #FFC15C;
-  background: rgba(255, 193, 92, 0.15);
-  border: 1px solid rgba(255, 193, 92, 0.45);
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--line);
   cursor: help;
 }
 

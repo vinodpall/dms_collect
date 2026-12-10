@@ -14,7 +14,6 @@ import {
   importsApi,
   type EpisodeListItem,
   type ImportJobListItem,
-  type ImportKind,
   type ImportStatus,
 } from '@/api'
 import { useTasks, type Task } from '@/stores/tasks'
@@ -55,12 +54,12 @@ const rows = computed(() => {
 watch(() => [st.status, st.scen, st.q], () => { st.page = 1; selected.value = [] })
 
 const columns = computed(() => [
-  { title: '任务', key: 'id', width: 210, ellipsis: true, align: 'center' as const },
-  { title: '场景 / 方式', key: 'scen', width: 190, ellipsis: true, align: 'center' as const },
-  { title: '操作员', key: 'op', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '已采集', key: 'progress', width: 110, align: 'center' as const },
+  { title: '任务', key: 'id', width: 210, ellipsis: true },
+  { title: '场景 / 方式', key: 'scen', width: 190, ellipsis: true },
+  { title: '操作员', key: 'op', width: 110, ellipsis: true },
+  { title: '已采集', key: 'progress', width: 110, align: 'right' as const },
   { title: '状态', key: 'status', width: 110, align: 'center' as const },
-  { title: '最近更新', key: 'ts', align: 'center' as const, width: 135, ellipsis: true },
+  { title: '最近更新', key: 'ts', width: 135, ellipsis: true },
 ])
 function onTableChange(p: { current?: number }) {
   st.page = p.current ?? 1
@@ -123,14 +122,13 @@ const epTotal = ref(0)
 
 const EP_SOURCE_LABELS: Record<string, string> = {
   vr: 'VR 遥操作',
-  umi: 'UMI 手持',
-  video: '视频上传',
+  umi: '本地目录导入',
+  video: '历史视频',
   lerobot: 'LeRobot 导入',
 }
 const EP_SRC_OPTS = [
   { value: 'all', label: '全部来源' },
-  { value: 'umi', label: 'UMI 手持' },
-  { value: 'video', label: '视频上传' },
+  { value: 'umi', label: '目录导入' },
   { value: 'vr', label: 'VR 遥操作' },
   { value: 'lerobot', label: 'LeRobot 导入' },
 ]
@@ -231,20 +229,19 @@ const epCustomRow = (r: EpisodeListItem) => ({
 
 const histCols = [
   { title: '封面', key: 'thumb', width: 76, align: 'center' as const },
-  { title: '文件名', key: 'file_name', width: 220, ellipsis: true, align: 'center' as const },
-  { title: '来源', key: 'source', width: 100, ellipsis: true, align: 'center' as const },
-  { title: '场景', key: 'scene_name', width: 120, ellipsis: true, align: 'center' as const },
-  { title: '数据集', key: 'dataset_name', width: 130, ellipsis: true, align: 'center' as const },
-  { title: '时长', key: 'duration_ms', width: 82, align: 'center' as const },
-  { title: '体量', key: 'size_bytes', width: 92, align: 'center' as const },
-  { title: '校验结论', key: 'verdict', width: 96, align: 'center' as const },
-  { title: '录制时间', key: 'recorded_at', width: 135, ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'act', width: 90, align: 'center' as const },
+  { title: '文件名', key: 'file_name', width: 230, ellipsis: true },
+  { title: '来源', key: 'source', width: 110, ellipsis: true },
+  { title: '场景', key: 'scene_name', width: 130, ellipsis: true },
+  { title: '数据集', key: 'dataset_name', width: 140, ellipsis: true },
+  { title: '时长', key: 'duration_ms', width: 92, align: 'right' as const },
+  { title: '体量', key: 'size_bytes', width: 105, align: 'right' as const },
+  { title: '校验结论', key: 'verdict', width: 100, align: 'center' as const },
+  { title: '录制时间', key: 'recorded_at', width: 145, ellipsis: true },
+  { title: '操作', key: 'act', width: 92, align: 'center' as const },
 ]
 
 /* ---------- Tab 3：导入记录（对接 GET /api/v1/collect/imports） ---------- */
 const impQuery = reactive({
-  kind: 'all' as 'all' | ImportKind,
   status: 'all' as 'all' | ImportStatus,
   mine: false,
   page: 1,
@@ -262,11 +259,6 @@ const IMP_STATUS_MAP: Record<ImportStatus, ['good' | 'warn' | 'crit' | 'accent' 
   failed: ['crit', '失败'],
   canceled: ['muted', '已放弃'],
 }
-const IMP_KIND_OPTS = [
-  { value: 'all', label: '全部类型' },
-  { value: 'video', label: '视频上传' },
-  { value: 'umi', label: 'UMI 导入' },
-]
 const IMP_STATUS_OPTS = [
   { value: 'all', label: '全部状态' },
   { value: 'uploading', label: '上传中' },
@@ -283,7 +275,6 @@ async function fetchImportJobs() {
     const res = await importsApi.list({
       page: impQuery.page,
       size: impQuery.size,
-      kind: impQuery.kind === 'all' ? undefined : impQuery.kind,
       status: impQuery.status === 'all' ? undefined : impQuery.status,
       mine: impQuery.mine ? true : undefined,
     })
@@ -299,7 +290,7 @@ async function fetchImportJobs() {
 }
 
 watch(
-  () => [impQuery.kind, impQuery.status, impQuery.mine],
+  () => [impQuery.status, impQuery.mine],
   () => {
     impQuery.page = 1
     if (tab.value === 'imports') fetchImportJobs()
@@ -317,14 +308,14 @@ const impCustomRow = (r: ImportJobListItem) => ({
 })
 
 const impCols = [
-  { title: '导入编号', key: 'id', width: 92, align: 'center' as const },
-  { title: '类型 / 来源', key: 'kind', width: 135, ellipsis: true, align: 'center' as const },
-  { title: '状态', key: 'status', width: 96, align: 'center' as const },
-  { title: '进度', key: 'progress', width: 150, ellipsis: true, align: 'center' as const },
-  { title: '文件数 / 体量', key: 'size', width: 130, align: 'center' as const },
-  { title: '校验 / 入库', key: 'summary', width: 150, ellipsis: true, align: 'center' as const },
-  { title: '创建时间', key: 'created_at', width: 135, ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'act', width: 90, align: 'center' as const },
+  { title: '导入编号', key: 'id', width: 96 },
+  { title: '导入方式', key: 'kind', width: 145, ellipsis: true },
+  { title: '状态', key: 'status', width: 100, align: 'center' as const },
+  { title: '进度', key: 'progress', width: 160, ellipsis: true },
+  { title: '文件数 / 体量', key: 'size', width: 145, ellipsis: true },
+  { title: '校验 / 入库', key: 'summary', width: 170, ellipsis: true },
+  { title: '创建时间', key: 'created_at', width: 148, ellipsis: true },
+  { title: '操作', key: 'act', width: 92, align: 'center' as const },
 ]
 
 watch(tab, (v) => {
@@ -346,11 +337,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <PageHead title="采集数据与导入" desc="采集数据上传至服务器目录后，选择原始文件进行结构完整性校验与预处理，确认入库后自动进入流水线与标注流程">
+  <PageHead title="采集任务">
     <template #desc>
       <div style="margin-top:10px">
         <div class="cyber-tabs" role="tablist" aria-label="视图切换">
-          <a-tooltip title="当前阶段暂未开放手动采集任务，请先使用服务器目录预处理导入">
+          <a-tooltip title="当前阶段暂未对接采集任务接口，请先使用目录导入">
             <button
               type="button"
               role="tab"
@@ -387,10 +378,10 @@ onMounted(() => {
         </div>
       </div>
     </template>
-    <a-button :disabled="!mayEdit" :title="dis" @click="openImportDrawer('video')"><AppIcon name="camera" />本地文件导入</a-button>
-    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openImportDrawer('umi_server')"><AppIcon name="drive" />服务器目录预处理导入</a-button>
-    <a-tooltip title="当前阶段暂未开放手动新建采集任务">
-      <a-button disabled><AppIcon name="plus" />新建任务</a-button>
+    <a-button :disabled="!mayEdit" :title="dis" @click="openImportDrawer('umi_upload')"><AppIcon name="layers" size="sm" />本地目录上传</a-button>
+    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openImportDrawer('umi_server')"><AppIcon name="drive" size="sm" />服务器目录导入</a-button>
+    <a-tooltip title="当前阶段暂未对接手动新建采集任务接口">
+      <a-button disabled><AppIcon name="plus" size="sm" />新建任务</a-button>
     </a-tooltip>
   </PageHead>
 
@@ -438,15 +429,14 @@ onMounted(() => {
           {{ record.has_preview ? '回放详情' : '查看详情' }}
         </a-button>
       </template>
-      <template #emptyText><EmptyState icon="inbox" title="暂无数据条目" desc="可以通过右上角“数据导入”或“服务器目录导入”导入数据" /></template>
+      <template #emptyText><EmptyState icon="inbox" title="暂无数据条目" desc="可以通过右上角“本地目录上传”或“服务器目录导入”导入数据" /></template>
     </a-table>
   </div>
 
   <!-- 导入记录：真实 GET /api/v1/collect/imports -->
   <div v-else-if="tab === 'imports'" class="card">
     <div class="toolbar">
-      <a-select v-model:value="impQuery.kind" style="width:140px" aria-label="导入类型" :options="IMP_KIND_OPTS" />
-      <a-select v-model:value="impQuery.status" style="width:140px" aria-label="导入状态" :options="IMP_STATUS_OPTS" />
+      <a-select v-model:value="impQuery.status" style="width:150px" aria-label="导入状态" :options="IMP_STATUS_OPTS" />
       <a-checkbox v-model:checked="impQuery.mine">仅看我的</a-checkbox>
       <div class="grow" />
       <a-button :loading="impLoading" @click="fetchImportJobs"><AppIcon name="refresh" size="sm" />刷新</a-button>
@@ -471,7 +461,7 @@ onMounted(() => {
       <template #bodyCell="{ column, record }">
         <span v-if="column.key === 'id'" class="mono">#{{ record.id }}</span>
         <span v-else-if="column.key === 'kind'" class="cell-ellipsis">
-          {{ record.kind === 'umi' ? (record.origin === 'server' ? 'UMI · 服务器目录' : 'UMI · 目录上传') : '视频上传' }}
+          {{ record.kind === 'video' ? '历史视频导入' : (record.origin === 'server' ? '服务器目录导入' : '本地目录上传') }}
         </span>
         <StatusBadge
           v-else-if="column.key === 'status'"
@@ -494,7 +484,7 @@ onMounted(() => {
           {{ record.status === 'validated' ? '去确认' : '查看' }}
         </a-button>
       </template>
-      <template #emptyText><EmptyState icon="download" title="暂无导入记录" desc="点击右上角“数据导入”或“服务器目录导入”发起首次导入" /></template>
+      <template #emptyText><EmptyState icon="download" title="暂无导入记录" desc="点击右上角“本地目录上传”或“服务器目录导入”发起首次导入" /></template>
     </a-table>
   </div>
 
@@ -557,7 +547,7 @@ onMounted(() => {
   width: 56px;
   height: 36px;
   border-radius: 4px;
-  background: rgba(15, 31, 53, 0.6);
+  background: var(--surface-2);
   border: 1px dashed var(--line);
 }
 .cyber-tab-item.is-disabled {

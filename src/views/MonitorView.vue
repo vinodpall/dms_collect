@@ -1,683 +1,524 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+/**
+ * 实时监控（MonitorView）—— 双态自适应架构：
+ * 1. 非采集时段（待机巡检态）：基于真实工位（stationsApi）、设备台账（devicesApi）、产线辊道（conveyorApi）与最近入库流水（episodesApi），
+ *    展示各采集工位在线/磁盘/心跳、传感器通道就绪与标定状态、异常硬件预警及最近录制校验结果。
+ * 2. 采集进行时段（实况推流态）：预留 GET /api/v1/monitor/streams（或 WebSocket /ws/v1/monitor/stations/:id），
+ *    当工位上报活跃采集流时，自动切换至多画面实时预览与时序同步遥测面板。
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import ChannelCard from '@/components/monitor/ChannelCard.vue'
-import SyncChart from '@/components/monitor/SyncChart.vue'
-import AlertList from '@/components/monitor/AlertList.vue'
-import CameraScene from '@/components/monitor/CameraScene.vue'
-import { CHANNELS, useMonitor } from '@/stores/monitor'
-import { useAlerts } from '@/stores/alerts'
-import { useSettings } from '@/stores/settings'
+import EmptyState from '@/components/EmptyState.vue'
+import EpisodeDrawer from '@/components/tasks/EpisodeDrawer.vue'
+import {
+  api,
+  conveyorApi,
+  episodesApi,
+  type ConveyorStatusOut,
+  type EpisodeListItem,
+  type StationItem,
+} from '@/api'
+import { cfgText, DV_ST, useDevices, type Device } from '@/stores/devices'
 import { useSession } from '@/stores/session'
-import { NO_PERM } from '@/constants'
-import { toast } from '@/composables/toast'
 
-const mon = useMonitor()
-const alerts = useAlerts()
-const { cfg } = useSettings()
-const session = useSession()
-const mayEdit = computed(() => session.can('monitor'))
-const last = computed(() => mon.sync[mon.sync.length - 1])
-const openCount = computed(() => alerts.list.filter((a) => a.route === 'monitor' && !a.ack).length)
-
-// 布局模式切换：'auto' | 'grid22' | 'pip' | 'single'
-const layoutMode = ref<'auto' | 'grid22' | 'pip' | 'single'>('auto')
-
-// SDK 多模态数据流动态插槽配置（根据 SDK 能取到的数据动态渲染）
-const sdkStreams = reactive([
-  {
-    id: 'stream_fp',
-    name: '主视角 · 第一人称 (FPV)',
-    type: 'video' as const,
-    device: 'RealSense D405 (RGB-D)',
-    res: '1280×720',
-    fps: 30,
-    bitrate: '14.2 Mbps',
-    latency: '12 ms',
-    kind: 'fp' as const,
-    active: true,
-  },
-  {
-    id: 'stream_tp',
-    name: '全景视角 · 第三人称 (Third-Person)',
-    type: 'video' as const,
-    device: 'RealSense D435',
-    res: '1920×1080',
-    fps: 30,
-    bitrate: '18.6 Mbps',
-    latency: '15 ms',
-    kind: 'tp' as const,
-    active: true,
-  },
-  {
-    id: 'stream_wrist',
-    name: '末端手眼 · 腕部视角 (Wrist Cam)',
-    type: 'video' as const,
-    device: 'RealSense D435',
-    res: '1280×720',
-    fps: 30,
-    bitrate: '12.8 Mbps',
-    latency: '11 ms',
-    kind: 'wrist' as const,
-    active: true,
-  },
-  {
-    id: 'stream_ft',
-    name: '六维力觉动力学流 (6-DoF F/T)',
-    type: 'scalar' as const,
-    device: 'Robotiq FT-300 Sensor',
-    sampleRate: '1000 Hz',
-    channels: ['Fx', 'Fy', 'Fz', 'Tx', 'Ty', 'Tz'],
-    active: true,
-  },
-  {
-    id: 'stream_pose',
-    name: '末端空间位姿与关节角 (Kinematics)',
-    type: 'pose' as const,
-    device: 'Franka Emika Research 3',
-    sampleRate: '500 Hz',
-    active: true,
-  },
-])
-
-// 选中的单路特写通道
-const focusedStreamId = ref('stream_fp')
-
-// 动力学模拟实时数值
-const forceValues = reactive({
-  fx: 2.4,
-  fy: -1.2,
-  fz: 14.8,
-  tx: 0.12,
-  ty: 0.35,
-  tz: -0.08,
-})
-
-const poseValues = reactive({
-  x: 0.452,
-  y: -0.128,
-  z: 0.315,
-  roll: 12.4,
-  pitch: -5.1,
-  yaw: 88.2,
-  gripper: 42,
-})
-
-function toggleFault() {
-  mon.fault = !mon.fault
-  if (mon.fault) {
-    alerts.add({
-      level: 'crit',
-      title: '第一视角相机掉帧率 6.8%',
-      desc: '远超 ' + cfg.drop + '% 阈值，当前采集数据将被标记',
-      time: '刚刚',
-      route: 'monitor',
-    })
-    toast('已触发掉帧告警', { type: 'warn' })
-  } else toast('相机已恢复正常')
+interface LiveStreamChannel {
+  id: string
+  name: string
+  kind: 'video' | 'sensor'
+  fps_or_hz: string
+  latency_ms?: number
+  drop_pct?: number
+  preview_url?: string
+}
+interface StationLiveStream {
+  station_id: number
+  task_code: string
+  scene_name: string
+  operator_name?: string
+  sync_offset_ms: number
+  started_at: string
+  channels: LiveStreamChannel[]
 }
 
-// 动态时间戳
-const streamTime = ref('14:32:01.420')
-let timer: ReturnType<typeof setInterval> | undefined
+const router = useRouter()
+const session = useSession()
+const devicesStore = useDevices()
+
+const loading = ref(false)
+const autoRefresh = ref(true)
+const selectedStationId = ref<'all' | number>('all')
+const layoutMode = ref<'grid22' | 'pip' | 'single'>('grid22')
+
+const conveyor = ref<ConveyorStatusOut | null>(null)
+const recentEpisodes = ref<EpisodeListItem[]>([])
+const liveStreams = ref<StationLiveStream[]>([])
+const activeEpisodeId = ref<number | null>(null)
+
+let pollTimer: ReturnType<typeof setInterval> | undefined
+
+async function refreshMonitor(silent = false) {
+  if (!silent) loading.value = true
+  await Promise.allSettled([
+    devicesStore.fetchAll(),
+    conveyorApi
+      .getStatus()
+      .then((res) => {
+        if (res) conveyor.value = res
+      })
+      .catch(() => {}),
+    episodesApi
+      .list({ page: 1, size: 6 })
+      .then((res) => {
+        recentEpisodes.value = Array.isArray(res?.items) ? res.items : []
+      })
+      .catch(() => {}),
+    // 预留实时采集推流探针（后端未实现时保持空数组，即进入真实待机巡检态）
+    api
+      .get<{ items?: StationLiveStream[] }>('/monitor/streams')
+      .then((res) => {
+        liveStreams.value = Array.isArray(res?.items) ? res.items : []
+      })
+      .catch(() => {
+        liveStreams.value = []
+      }),
+  ])
+  if (!silent) loading.value = false
+}
 
 onMounted(() => {
-  timer = setInterval(() => {
-    mon.tick()
-    // 刷新动力学微抖动
-    if (!mon.paused) {
-      forceValues.fx = +(2.4 + (Math.random() - 0.5) * 0.8).toFixed(2)
-      forceValues.fy = +(-1.2 + (Math.random() - 0.5) * 0.6).toFixed(2)
-      forceValues.fz = +(14.8 + (Math.random() - 0.5) * 1.5).toFixed(2)
-      poseValues.x = +(0.452 + (Math.random() - 0.5) * 0.004).toFixed(3)
-      poseValues.y = +(-0.128 + (Math.random() - 0.5) * 0.003).toFixed(3)
-      poseValues.z = +(0.315 + (Math.random() - 0.5) * 0.004).toFixed(3)
-      const now = new Date()
-      const p = (n: number) => String(n).padStart(2, '0')
-      const ms = String(now.getMilliseconds()).padStart(3, '0')
-      streamTime.value = `${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}.${ms}`
+  refreshMonitor()
+  pollTimer = setInterval(() => {
+    if (autoRefresh.value && document.visibilityState === 'visible') {
+      refreshMonitor(true)
     }
-  }, 1000)
+  }, 10000)
 })
 
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  if (pollTimer) clearInterval(pollTimer)
 })
+
+const stations = computed<StationItem[]>(() => devicesStore.stations)
+const stationOpts = computed(() => [
+  { value: 'all' as const, label: `全部采集工位 (${stations.value.length})` },
+  ...stations.value.map((s) => ({
+    value: s.id,
+    label: `${s.name} (${s.is_online ? '在线' : '离线'})`,
+  })),
+])
+
+const visibleStations = computed(() =>
+  selectedStationId.value === 'all'
+    ? stations.value
+    : stations.value.filter((s) => s.id === selectedStationId.value)
+)
+
+const activeStationStream = computed<StationLiveStream | null>(() => {
+  if (selectedStationId.value === 'all') return liveStreams.value[0] || null
+  return liveStreams.value.find((x) => x.station_id === selectedStationId.value) || null
+})
+
+function devicesOfStation(stationId: number): Device[] {
+  return devicesStore.list.filter((d) => d.stationId === stationId)
+}
+
+function stationReadiness(s: StationItem): { kind: 'good' | 'warn' | 'crit' | 'info' | ''; text: string } {
+  const streaming = liveStreams.value.some((x) => x.station_id === s.id)
+  if (streaming) return { kind: 'info', text: '采集中' }
+  if (!s.is_online) return { kind: '', text: '工位离线' }
+  const devs = devicesOfStation(s.id)
+  if (!devs.length) return { kind: 'warn', text: '未绑定设备' }
+  if (devs.some((d) => d.st === 'fault')) return { kind: 'crit', text: '存在故障设备' }
+  if (devs.some((d) => d.st === 'online' && !d.calib)) return { kind: 'warn', text: '待完成标定' }
+  if (devs.every((d) => d.st !== 'online')) return { kind: 'warn', text: '设备离线' }
+  return { kind: 'good', text: '待机就绪' }
+}
+
+/* 顶部汇总指标 */
+const onlineStationCount = computed(() => stations.value.filter((s) => s.is_online).length)
+const readyDeviceCount = computed(() => devicesStore.list.filter((d) => d.st === 'online' && !!d.calib).length)
+const conveyorSummary = computed(() => {
+  const c = conveyor.value
+  if (!c || !c.online) return { text: c?.link === 'disabled' ? '未启用' : '离线', sub: c?.link_text || 'PLC 控制器未连接', kind: 'warn' as const }
+  if (c.estop) return { text: '急停锁定', sub: '需现场物理复位后启动', kind: 'crit' as const }
+  if (c.running) return { text: '运行中', sub: c.sensor_triggered ? '光电：物料到位' : '光电：畅通无遮挡', kind: 'good' as const }
+  return { text: '待机停止', sub: c.photo_stop_enabled ? `光电停车已开 (${c.sensor_delay_ms} ms)` : '控制器在线就绪', kind: 'info' as const }
+})
+
+/* 待排查硬件列表 */
+const attentionDevices = computed(() =>
+  devicesStore.list.filter((d) => d.st === 'fault' || d.st === 'offline' || (d.st === 'online' && !d.calib))
+)
+
+function fmtTime(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 16)
+}
+function fmtDurMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '—'
+  return `${(ms / 1000).toFixed(1)} s`
+}
+function fmtBytes(bytes: number | null | undefined): string {
+  if (!bytes) return '—'
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 'crit' | ''; text: string } {
+  if (v === 'ok') return { kind: 'good', text: '通过' }
+  if (v === 'warn') return { kind: 'warn', text: '警告' }
+  if (v === 'fail') return { kind: 'crit', text: '不通过' }
+  return { kind: '', text: '未校验' }
+}
 </script>
 
 <template>
-  <PageHead title="实时监控中心" desc="SDK 多模态数据流动态接入、硬件时序同步与传感器自适应视窗">
-    <div class="row center" style="gap:8px">
-      <!-- 布局切换控制器 -->
-      <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
-        <a-radio-button value="auto">自适应混合</a-radio-button>
-        <a-radio-button value="grid22">四宫格</a-radio-button>
-        <a-radio-button value="pip">画中画</a-radio-button>
-        <a-radio-button value="single">单路特写</a-radio-button>
-      </a-radio-group>
-
-      <a-button :disabled="!mayEdit" :title="mayEdit ? undefined : NO_PERM" @click="toggleFault">
-        <AppIcon name="bolt" /><span>{{ mon.fault ? '恢复正常' : '模拟相机掉帧' }}</span>
-      </a-button>
-      <a-button @click="mon.paused = !mon.paused">
-        <AppIcon :name="mon.paused ? 'play' : 'pause'" /><span>{{ mon.paused ? '继续刷新' : '暂停刷新' }}</span>
-      </a-button>
-    </div>
+  <PageHead title="实时监控">
+    <a-select v-model:value="selectedStationId" style="width:210px" :options="stationOpts" aria-label="选择监控工位" />
+    <a-button @click="autoRefresh = !autoRefresh">
+      <AppIcon :name="autoRefresh ? 'pause' : 'play'" size="sm" />
+      <span>{{ autoRefresh ? '自动巡检中' : '已暂停巡检' }}</span>
+    </a-button>
+    <a-button :loading="loading" @click="refreshMonitor(false)">
+      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
+    </a-button>
   </PageHead>
 
-  <div v-if="mon.fault" class="callout warn" style="margin-bottom:16px">
-    <AppIcon name="alert" />
-    <span>第一视角相机掉帧率升至 <b>6.8%</b>，远超容限阈值，当前采集批次将被标记为异常。请排查 USB 3.0 带宽或重启相机节点。</span>
-  </div>
-
-  <!-- 多通道数据概览卡片 -->
-  <div class="grid g3" style="margin-bottom:16px">
-    <ChannelCard v-for="c in CHANNELS" :key="c.id" :ch="c" />
-  </div>
-
-  <!-- 主屏监控区域：赛博多模态自适应动态视窗 -->
-  <div class="cyber-monitor-card">
-    <!-- 视窗顶部 HUD 工具栏 -->
-    <div class="hud-topbar">
-      <div class="row center" style="gap:12px">
-        <div class="rec-badge" :class="{ paused: mon.paused }">
-          <span class="dot" />
-          <span>{{ mon.paused ? 'MONITOR PAUSED' : 'LIVE STREAMING' }}</span>
-        </div>
-        <span class="mono hud-clock">{{ streamTime }}</span>
-        <span class="tag info" style="font-size:11px">PTP 时钟已对齐</span>
-      </div>
-      <div class="row center" style="gap:14px;font-size:12px">
-        <span class="muted">SDK 活跃数据流: <b style="color:var(--text)">{{ sdkStreams.filter(s => s.active).length }} 路</b></span>
-        <span class="muted">端到端同步抖动: <b :style="{ color: last > cfg.sync ? 'var(--crit)' : 'var(--good)' }">{{ last }} ms</b></span>
-      </div>
+  <!-- 顶部硬件链路状态概览 -->
+  <div class="grid g4">
+    <div class="card kpi" style="cursor:default">
+      <span class="k">采集工位在线</span>
+      <span class="v num">{{ onlineStationCount }}<small>/ {{ stations.length }} 个</small></span>
+      <span class="d">
+        <span class="dot-s" :class="onlineStationCount > 0 ? 'good' : ''" />
+        {{ stations.length ? '边缘采集节点心跳巡检' : '暂未在设备管理中配置工位' }}
+      </span>
     </div>
 
-    <!-- 动态视窗排版主体 -->
-    <div class="hud-screen-container" :class="'layout-' + layoutMode">
-      <!-- 视频通道 1：主视角 -->
-      <div
-        v-if="layoutMode !== 'single' || focusedStreamId === 'stream_fp'"
-        class="stream-viewport"
-        :class="{ focused: focusedStreamId === 'stream_fp' }"
-        @click="focusedStreamId = 'stream_fp'"
-      >
-        <div class="vp-overlay">
-          <div class="vp-header">
-            <span class="vp-title">CAM_01 · 第一人称 (FPV)</span>
-            <span class="mono vp-tag">1280×720 @ 30fps</span>
-          </div>
-          <!-- 赛博瞄准准星 HUD -->
-          <div class="cyber-crosshair">
-            <div class="ch-center" />
-            <div class="ch-h" />
-            <div class="ch-v" />
-            <span class="corner tl" /><span class="corner tr" /><span class="corner bl" /><span class="corner br" />
-          </div>
-          <div class="vp-footer">
-            <span class="mono">RealSense D405 · 14.2 Mbps</span>
-            <span class="mono" :class="mon.fault ? 'text-crit' : 'text-good'">
-              {{ mon.fault ? 'DROP: 6.8% ⚠' : 'LATENCY: 12ms' }}
-            </span>
-          </div>
-        </div>
-        <div class="cam-scene-wrap">
-          <CameraScene kind="fp" />
-        </div>
+    <div class="card kpi" style="cursor:default">
+      <span class="k">传感器就绪（在线且已标定）</span>
+      <span class="v num">{{ readyDeviceCount }}<small>/ {{ devicesStore.list.length }} 台</small></span>
+      <span class="d">
+        <template v-if="attentionDevices.length">
+          <span class="dot-s warn" />{{ attentionDevices.length }} 台设备离线、故障或待标定
+        </template>
+        <template v-else>所有已登记传感器均就绪</template>
+      </span>
+    </div>
+
+    <div class="card kpi" style="cursor:default">
+      <span class="k">产线辊道控制器</span>
+      <span class="v" style="font-size:24px">{{ conveyorSummary.text }}</span>
+      <span class="d">
+        <span class="dot-s" :class="conveyorSummary.kind" />{{ conveyorSummary.sub }}
+      </span>
+    </div>
+
+    <div class="card kpi" style="cursor:default">
+      <span class="k">当前采集推流</span>
+      <span class="v num">{{ liveStreams.length }}<small>个活跃工位</small></span>
+      <span class="d">
+        <span class="dot-s" :class="liveStreams.length ? 'good live' : ''" />
+        {{ liveStreams.length ? '实时接收多模态遥测流' : '非采集时段 · 处于工位待机巡检态' }}
+      </span>
+    </div>
+  </div>
+
+  <!-- 态 A：有实时采集推流时展示多画面监控视窗 -->
+  <div v-if="activeStationStream" class="card">
+    <div class="card-head">
+      <div class="row" style="gap:10px">
+        <StatusBadge kind="info" text="实时采集中" />
+        <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
       </div>
-
-      <!-- 视频通道 2：第三人称全景 -->
-      <div
-        v-if="layoutMode !== 'single' || focusedStreamId === 'stream_tp'"
-        class="stream-viewport"
-        :class="{ focused: focusedStreamId === 'stream_tp' }"
-        @click="focusedStreamId = 'stream_tp'"
-      >
-        <div class="vp-overlay">
-          <div class="vp-header">
-            <span class="vp-title">CAM_02 · 全景第三人称 (Overview)</span>
-            <span class="mono vp-tag">1920×1080 @ 30fps</span>
-          </div>
-          <div class="cyber-crosshair mini">
-            <div class="ch-center" />
-            <span class="corner tl" /><span class="corner tr" /><span class="corner bl" /><span class="corner br" />
-          </div>
-          <div class="vp-footer">
-            <span class="mono">RealSense D435 · 18.6 Mbps</span>
-            <span class="mono text-good">LATENCY: 15ms</span>
-          </div>
-        </div>
-        <div class="cam-scene-wrap">
-          <CameraScene kind="tp" />
-        </div>
+      <div class="row" style="gap:10px">
+        <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
+        <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
+          <a-radio-button value="grid22">四宫格</a-radio-button>
+          <a-radio-button value="pip">主辅画中画</a-radio-button>
+          <a-radio-button value="single">单路特写</a-radio-button>
+        </a-radio-group>
       </div>
-
-      <!-- 视频通道 3：末端手眼腕部视角 -->
-      <div
-        v-if="layoutMode !== 'single' || focusedStreamId === 'stream_wrist'"
-        class="stream-viewport"
-        :class="{ focused: focusedStreamId === 'stream_wrist' }"
-        @click="focusedStreamId = 'stream_wrist'"
-      >
-        <div class="vp-overlay">
-          <div class="vp-header">
-            <span class="vp-title">CAM_03 · 腕部手眼 (Wrist)</span>
-            <span class="mono vp-tag">1280×720 @ 30fps</span>
+    </div>
+    <div class="card-body">
+      <div class="mon-live-grid" :class="`mode-${layoutMode}`">
+        <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
+          <div class="mon-live-head">
+            <span>{{ ch.name }}</span>
+            <span class="mono">{{ ch.fps_or_hz }}</span>
           </div>
-          <div class="cyber-crosshair mini">
-            <div class="ch-center" />
-            <span class="corner tl" /><span class="corner tr" /><span class="corner bl" /><span class="corner br" />
-          </div>
-          <div class="vp-footer">
-            <span class="mono">RealSense D435 · 12.8 Mbps</span>
-            <span class="mono text-good">LATENCY: 11ms</span>
-          </div>
-        </div>
-        <div class="cam-scene-wrap">
-          <CameraScene kind="wrist" />
-        </div>
-      </div>
-
-      <!-- 动态插槽 4：六维力觉与动力学时序插槽 (根据 SDK 是否接入传感器自适应展示) -->
-      <div v-if="layoutMode !== 'single' || focusedStreamId === 'stream_ft'" class="stream-viewport sensor-slot">
-        <div class="sensor-card">
-          <div class="sc-head">
-            <div class="row center" style="gap:6px">
-              <AppIcon name="activity" size="sm" />
-              <b>六维力传感器动力学流 (FT Sensor)</b>
-            </div>
-            <span class="mono tag" style="font-size:11px">1000 Hz · 实时</span>
-          </div>
-          <div class="sc-content">
-            <!-- 力向量实时柱状/数值 HUD -->
-            <div class="force-grid">
-              <div class="force-axis">
-                <span class="ax-label">Fx (N)</span>
-                <div class="ax-bar-bg"><div class="ax-bar-val" :style="{ width: Math.abs(forceValues.fx * 10) + '%' }" /></div>
-                <span class="mono ax-num">{{ forceValues.fx }}</span>
-              </div>
-              <div class="force-axis">
-                <span class="ax-label">Fy (N)</span>
-                <div class="ax-bar-bg"><div class="ax-bar-val" :style="{ width: Math.abs(forceValues.fy * 10) + '%' }" /></div>
-                <span class="mono ax-num">{{ forceValues.fy }}</span>
-              </div>
-              <div class="force-axis highlight">
-                <span class="ax-label">Fz (N)</span>
-                <div class="ax-bar-bg"><div class="ax-bar-val main" :style="{ width: (forceValues.fz * 3.5) + '%' }" /></div>
-                <span class="mono ax-num">{{ forceValues.fz }}</span>
-              </div>
-            </div>
-
-            <!-- 力矩时序小波形模拟 -->
-            <div class="torque-row">
-              <div class="t-pill"><span class="t-lbl">Tx</span><span class="mono">{{ forceValues.tx }} N·m</span></div>
-              <div class="t-pill"><span class="t-lbl">Ty</span><span class="mono">{{ forceValues.ty }} N·m</span></div>
-              <div class="t-pill"><span class="t-lbl">Tz</span><span class="mono">{{ forceValues.tz }} N·m</span></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 空间位姿与机械臂末端坐标 (Kinematics Slot) -->
-        <div class="sensor-card" style="margin-top:8px">
-          <div class="sc-head">
-            <div class="row center" style="gap:6px">
-              <AppIcon name="cpu" size="sm" />
-              <b>末端空间位姿 6-DoF (Pose)</b>
-            </div>
-            <span class="mono tag good" style="font-size:11px">500 Hz</span>
-          </div>
-          <div class="sc-content">
-            <div class="pose-grid">
-              <div class="pose-item"><span class="p-k">X (m)</span><span class="mono p-v">{{ poseValues.x }}</span></div>
-              <div class="pose-item"><span class="p-k">Y (m)</span><span class="mono p-v">{{ poseValues.y }}</span></div>
-              <div class="pose-item"><span class="p-k">Z (m)</span><span class="mono p-v">{{ poseValues.z }}</span></div>
-              <div class="pose-item"><span class="p-k">Roll</span><span class="mono p-v">{{ poseValues.roll }}°</span></div>
-              <div class="pose-item"><span class="p-k">Pitch</span><span class="mono p-v">{{ poseValues.pitch }}°</span></div>
-              <div class="pose-item"><span class="p-k">Yaw</span><span class="mono p-v">{{ poseValues.yaw }}°</span></div>
-            </div>
-          </div>
+          <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
+          <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 下方辅助监控分析：时间同步折线与通道告警流水 -->
-  <div class="grid g-main" style="margin-top:16px">
+  <!-- 态 B（常态/非采集时段）：工位待机就绪矩阵 + 右侧硬件预警与最新入库核验 -->
+  <div class="grid g-main">
     <div class="card">
       <div class="card-head">
         <div>
-          <a-tooltip :title="`多目视频、IMU、六维力觉与关节角时间戳对齐，目标 ≤ ${cfg.sync} ms`" placement="right">
-            <h2 style="display:inline-block;cursor:help">多模态时间戳同步误差</h2>
-          </a-tooltip>
+          <h2>工位就绪与通道巡检</h2>
+          <span class="sub">非采集时段展示各工位主机连通性、磁盘余量及下属传感器通道标定状态；启动采集后自动切入实时推流</span>
         </div>
-        <div>
-          <StatusBadge :kind="last > cfg.sync ? 'crit' : 'good'" :text="`当前偏差 ${last} ms`" />
-        </div>
+        <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
+          管理工位与设备 <AppIcon name="right" size="sm" />
+        </a-button>
       </div>
+
       <div class="card-body">
-        <SyncChart :vals="mon.sync" :min="0" :max="20" :th="cfg.sync" label="同步误差折线图" />
+        <div v-if="visibleStations.length" class="st-grid">
+          <div v-for="s in visibleStations" :key="s.id" class="st-panel">
+            <div class="st-panel-head">
+              <div class="row" style="gap:8px;min-width:0">
+                <span class="dot-s" :class="s.is_online ? 'good' : ''" />
+                <b class="cell-ellipsis">{{ s.name }}</b>
+                <span class="tag mono">{{ s.code }}</span>
+              </div>
+              <StatusBadge :kind="stationReadiness(s).kind" :text="stationReadiness(s).text" />
+            </div>
+
+            <div class="st-meta-strip">
+              <span><em class="muted">主机地址</em> <b class="mono">{{ s.ip || '未上报' }}</b></span>
+              <span><em class="muted">客户端</em> <b class="mono">{{ s.client_ver || '—' }}</b></span>
+              <span><em class="muted">剩余磁盘</em> <b class="mono">{{ s.disk_free_gb != null ? `${s.disk_free_gb.toFixed(1)} GB` : '—' }}</b></span>
+              <span><em class="muted">最近心跳</em> <b class="mono">{{ fmtTime(s.last_seen_at) }}</b></span>
+            </div>
+
+            <div v-if="devicesOfStation(s.id).length" class="st-dev-list">
+              <div v-for="d in devicesOfStation(s.id)" :key="d.numericId" class="st-dev-row">
+                <div class="st-dev-main">
+                  <span class="st-dev-name">{{ d.name }}</span>
+                  <span class="tag">{{ d.type }}</span>
+                  <span class="mono muted" style="font-size:12px">{{ cfgText(d.type, d.cfg) }}</span>
+                </div>
+                <div class="row" style="gap:6px">
+                  <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
+                  <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
+                </div>
+              </div>
+            </div>
+            <div v-else class="st-empty-devs muted">
+              该工位暂未绑定传感器或机械臂，可在「设备管理」中分配设备
+            </div>
+          </div>
+        </div>
+
+        <EmptyState
+          v-else
+          icon="cpu"
+          title="暂无已登记的采集工位"
+          desc="请先前往「设备管理 → 采集工位」添加现场工位节点与传感器设备"
+        />
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <a-tooltip :title="openCount ? openCount + ' 条未确认告警' : '所有传感器流运转正常'" placement="right">
-            <h2 style="display:inline-block;cursor:help">实时通道告警与事件</h2>
-          </a-tooltip>
+    <div class="mon-side">
+      <!-- 硬件异常与采前检查提醒 -->
+      <div class="card">
+        <div class="card-head">
+          <div><h2>采前硬件巡检提醒</h2></div>
+          <StatusBadge :kind="attentionDevices.length ? 'warn' : 'good'" :text="attentionDevices.length ? `${attentionDevices.length} 项需关注` : '全部正常'" />
+        </div>
+        <div class="card-body">
+          <div v-if="attentionDevices.length" class="list-i">
+            <div v-for="d in attentionDevices.slice(0, 5)" :key="d.numericId" class="li">
+              <span class="alert-ico" :class="d.st === 'fault' ? 'crit' : 'warn'">
+                <AppIcon :name="d.st === 'fault' ? 'alert' : 'wrench'" size="sm" />
+              </span>
+              <span class="grow">
+                <span class="tt" style="display:block">{{ d.name }}（{{ d.station || '未分配工位' }}）</span>
+                <span class="ss">
+                  {{ d.st === 'fault' ? '设备上报故障，请排查连接或重启节点' : d.st === 'offline' ? '设备当前离线，无法参与采集' : '设备在线但尚未完成空间/内参标定' }}
+                </span>
+              </span>
+              <StatusBadge :kind="d.st === 'online' ? 'warn' : DV_ST[d.st][0]" :text="d.st === 'online' ? '待标定' : DV_ST[d.st][1]" />
+            </div>
+          </div>
+          <EmptyState
+            v-else
+            icon="check"
+            title="硬件状态良好"
+            desc="当前无故障、离线或未标定的传感器设备，可随时开始采集"
+          />
         </div>
       </div>
-      <div class="card-body">
-        <AlertList />
+
+      <!-- 最近归档录制数据质量速览（非采集时直接回看刚采完的数据质量） -->
+      <div class="card">
+        <div class="card-head">
+          <div><h2>最近入库录制抽检</h2></div>
+          <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks' })">
+            全部记录 <AppIcon name="right" size="sm" />
+          </a-button>
+        </div>
+        <div class="card-body">
+          <div v-if="recentEpisodes.length" class="list-i">
+            <button
+              v-for="ep in recentEpisodes"
+              :key="ep.id"
+              type="button"
+              class="li mon-ep-item"
+              @click="activeEpisodeId = ep.id"
+            >
+              <span class="grow">
+                <span class="tt mono" style="display:block;font-size:12.5px">{{ ep.file_name }}</span>
+                <span class="ss">{{ ep.scene_name || '未分场景' }} · {{ fmtDurMs(ep.duration_ms) }} · {{ fmtBytes(ep.size_bytes) }}</span>
+              </span>
+              <StatusBadge :kind="verdictBadge(ep.verdict).kind" :text="verdictBadge(ep.verdict).text" />
+            </button>
+          </div>
+          <EmptyState
+            v-else
+            icon="inbox"
+            title="暂无最近录制条目"
+            desc="完成采集导入后，可在此快速抽检多路画面与位姿同步质量"
+          />
+        </div>
       </div>
     </div>
   </div>
+
+  <EpisodeDrawer :episode-id="activeEpisodeId" @close="activeEpisodeId = null" />
 </template>
 
 <style scoped>
-.cyber-monitor-card {
-  background: #090e1a;
-  border: 1px solid rgba(22, 119, 255, 0.25);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 0 20px rgba(22, 119, 255, 0.05);
-}
-
-.hud-topbar {
+.mon-side {
   display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.st-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.st-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.st-panel-head {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  background: rgba(16, 27, 51, 0.85);
-  border-bottom: 1px solid rgba(22, 119, 255, 0.2);
-  backdrop-filter: blur(8px);
+  gap: 12px;
 }
-
-.rec-badge {
-  display: inline-flex;
-  align-items: center;
+.st-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.st-meta-strip em {
+  font-style: normal;
+  margin-right: 4px;
+}
+.st-meta-strip b {
+  font-weight: 500;
+  color: var(--text);
+}
+.st-dev-list {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  color: #10b981;
 }
-.rec-badge .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
-  animation: pulse-dot 1.4s infinite ease-in-out;
+.st-dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--row-line);
+  flex-wrap: wrap;
 }
-.rec-badge.paused {
-  color: var(--warn);
+.st-dev-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
-.rec-badge.paused .dot {
-  background: var(--warn);
-  box-shadow: 0 0 8px var(--warn);
-  animation: none;
-}
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.3; transform: scale(0.85); }
-}
-
-.hud-clock {
+.st-dev-name {
+  font-weight: 500;
   font-size: 13px;
-  color: #38bdf8;
-  letter-spacing: 1px;
+}
+.st-empty-devs {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px dashed var(--line);
+  font-size: 12.5px;
+  text-align: center;
+}
+.mon-ep-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+  padding-inline: 6px;
+  transition: background-color 0.15s;
+}
+.mon-ep-item:hover {
+  background: var(--surface-2);
 }
 
-/* 视窗布局容器 */
-.hud-screen-container {
+/* 实时推流视窗网格（接入 /monitor/streams 后自动激活） */
+.mon-live-grid {
   display: grid;
   gap: 12px;
-  padding: 12px;
-  background: #060a12;
-  min-height: 440px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-
-/* 自适应混合布局 (默认) */
-.hud-screen-container.layout-auto {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-/* 四宫格 2x2 */
-.hud-screen-container.layout-grid22 {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-/* 画中画 (主屏放大 + 辅屏) */
-.hud-screen-container.layout-pip {
+.mon-live-grid.mode-pip {
   grid-template-columns: 2fr 1fr;
 }
-
-/* 单屏专注 */
-.hud-screen-container.layout-single {
+.mon-live-grid.mode-single {
   grid-template-columns: 1fr;
 }
-
-/* 通用视窗插槽卡片 */
-.stream-viewport {
+.mon-live-tile {
   position: relative;
-  background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  aspect-ratio: 16 / 9;
   border-radius: 8px;
   overflow: hidden;
-  min-height: 220px;
+  background: #0c1726;
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  transition: all 0.2s ease;
-  cursor: pointer;
 }
-.stream-viewport:hover {
-  border-color: rgba(22, 119, 255, 0.6);
-  box-shadow: 0 0 16px rgba(22, 119, 255, 0.15);
-}
-.stream-viewport.focused {
-  border-color: var(--accent);
-}
-
-.cam-scene-wrap {
-  width: 100%;
-  height: 100%;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-}
-
-.vp-overlay {
+.mon-live-head {
   position: absolute;
-  inset: 0;
+  left: 10px;
+  right: 10px;
+  top: 8px;
   z-index: 2;
   display: flex;
-  flex-direction: column;
   justify-content: space-between;
-  padding: 10px 12px;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(6,10,18,0.7) 0%, transparent 25%, transparent 75%, rgba(6,10,18,0.85) 100%);
-}
-
-.vp-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.vp-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #f1f5f9;
-  text-shadow: 0 1px 3px rgba(0,0,0,0.8);
-}
-.vp-tag {
-  font-size: 11px;
-  color: #38bdf8;
-  background: rgba(14, 165, 233, 0.15);
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid rgba(56, 189, 248, 0.3);
-}
-
-.vp-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-.text-good { color: #10b981; }
-.text-crit { color: #ef4444; font-weight: 700; }
-
-/* 赛博准星动效 */
-.cyber-crosshair {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 90px;
-  height: 90px;
-  opacity: 0.4;
-  pointer-events: none;
-}
-.cyber-crosshair.mini {
-  width: 60px;
-  height: 60px;
-}
-.ch-center {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 6px;
-  height: 6px;
-  transform: translate(-50%, -50%);
-  border: 1px solid #38bdf8;
-  border-radius: 50%;
-}
-.corner {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  border: 1px solid #38bdf8;
-}
-.corner.tl { top: 0; left: 0; border-right: none; border-bottom: none; }
-.corner.tr { top: 0; right: 0; border-left: none; border-bottom: none; }
-.corner.bl { bottom: 0; left: 0; border-right: none; border-top: none; }
-.corner.br { bottom: 0; right: 0; border-left: none; border-top: none; }
-
-/* 传感器动力学插槽 (Sensor Slot) */
-.sensor-slot {
-  background: #090e1a;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sensor-card {
-  background: #111827;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 10px 12px;
-}
-.sc-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
   font-size: 12px;
-  margin-bottom: 8px;
-  color: #e2e8f0;
+  color: #e6f2ff;
 }
-.sc-content {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* 六维力条形图 */
-.force-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.force-axis {
-  display: grid;
-  grid-template-columns: 50px 1fr 60px;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-.ax-label {
-  color: #94a3b8;
-  font-size: 11px;
-}
-.ax-bar-bg {
-  height: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 3px;
-  overflow: hidden;
-}
-.ax-bar-val {
+.mon-live-img {
+  width: 100%;
   height: 100%;
-  background: #38bdf8;
-  border-radius: 3px;
-  transition: width 0.3s ease;
+  object-fit: contain;
 }
-.ax-bar-val.main {
-  background: #10b981;
-}
-.ax-num {
-  text-align: right;
-  font-size: 11.5px;
-  color: #f8fafc;
-}
-
-.torque-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  margin-top: 4px;
-}
-.t-pill {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 4px;
-  padding: 4px 6px;
-  font-size: 11px;
-  display: flex;
-  justify-content: space-between;
-}
-.t-lbl { color: #64748b; }
-
-/* 空间位姿栅格 */
-.pose-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-.pose-item {
-  background: rgba(255, 255, 255, 0.03);
-  padding: 4px 8px;
-  border-radius: 4px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11.5px;
-}
-.p-k { color: #64748b; font-size: 11px; }
-.p-v { color: #38bdf8; font-weight: 500; }
-
-@media (max-width: 768px) {
-  .hud-screen-container.layout-auto,
-  .hud-screen-container.layout-grid22,
-  .hud-screen-container.layout-pip {
-    grid-template-columns: 1fr;
-  }
+.mon-live-placeholder {
+  margin: auto;
+  color: #8ea6be;
+  font-size: 12.5px;
 }
 </style>

@@ -416,11 +416,11 @@ const metaDevices = computed<any[]>(() => {
 })
 
 const channelCols = [
-  { title: '通道名', dataIndex: 'name', key: 'name', align: 'center' as const, ellipsis: true },
-  { title: '类型', dataIndex: 'type', key: 'type', width: 100, align: 'center' as const },
-  { title: '手别', dataIndex: 'side', key: 'side', width: 80, align: 'center' as const },
-  { title: '频率 (Hz)', dataIndex: 'rate', key: 'rate', width: 100, align: 'center' as const },
-  { title: '帧数 / 点数', dataIndex: 'frames', key: 'frames', width: 110, align: 'center' as const },
+  { title: '通道名', dataIndex: 'name', key: 'name', ellipsis: true },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 105 },
+  { title: '手别', dataIndex: 'side', key: 'side', width: 84, align: 'center' as const },
+  { title: '频率 (Hz)', dataIndex: 'rate', key: 'rate', width: 105, align: 'right' as const },
+  { title: '帧数 / 点数', dataIndex: 'frames', key: 'frames', width: 115, align: 'right' as const },
 ]
 </script>
 
@@ -714,7 +714,7 @@ const channelCols = [
   margin-bottom: 14px;
 }
 .ep-meta-item {
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px 12px;
@@ -729,7 +729,7 @@ const channelCols = [
   color: var(--text);
 }
 .ep-player-box {
-  background: rgba(13, 27, 46, 0.8);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 12px;
@@ -853,7 +853,7 @@ const channelCols = [
   gap: 10px;
 }
 .ep-kv {
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px 12px;
@@ -871,7 +871,7 @@ const channelCols = [
   gap: 10px;
 }
 .ep-dev-card {
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 10px 12px;

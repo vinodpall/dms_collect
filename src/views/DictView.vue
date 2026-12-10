@@ -49,24 +49,24 @@ const rows = computed(() =>
 )
 
 const itemCols = [
-  { title: '编码', key: 'code', width: 120, ellipsis: true, align: 'center' as const },
-  { title: '名称', key: 'name', width: 140, ellipsis: true, align: 'center' as const },
+  { title: '编码', key: 'code', width: 125, ellipsis: true },
+  { title: '名称', key: 'name', width: 140, ellipsis: true },
   { title: '分级', key: 'level', width: 110, align: 'center' as const },
-  { title: '场景', key: 'scen', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '定义与边界说明', key: 'desc', ellipsis: true, align: 'center' as const },
-  { title: '别名', key: 'aliases', width: 150, ellipsis: true, align: 'center' as const },
-  { title: '引用', key: 'usage', width: 80, align: 'center' as const },
-  { title: '启用', key: 'status', width: 80, align: 'center' as const },
+  { title: '场景', key: 'scen', width: 115, ellipsis: true },
+  { title: '定义与边界说明', key: 'desc', ellipsis: true },
+  { title: '别名', key: 'aliases', width: 150, ellipsis: true },
+  { title: '引用', key: 'usage', width: 84, align: 'center' as const },
+  { title: '启用', key: 'status', width: 84, align: 'center' as const },
   { title: '操作', key: 'act', width: 115, align: 'center' as const },
 ]
 
 const logCols = [
-  { title: '时间', key: 't', width: 155, ellipsis: true, align: 'center' as const },
-  { title: '版本', key: 'ver', width: 90, align: 'center' as const },
-  { title: '操作人', key: 'by', width: 100, ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'op', width: 80, align: 'center' as const },
-  { title: '词条', key: 'target', width: 140, ellipsis: true, align: 'center' as const },
-  { title: '内容', key: 'summary', ellipsis: true, align: 'center' as const },
+  { title: '时间', key: 't', width: 160, ellipsis: true },
+  { title: '版本', key: 'ver', width: 92, align: 'center' as const },
+  { title: '操作人', key: 'by', width: 105, ellipsis: true },
+  { title: '操作', key: 'op', width: 84, align: 'center' as const },
+  { title: '词条', key: 'target', width: 145, ellipsis: true },
+  { title: '内容', key: 'summary', ellipsis: true },
 ]
 
 const scenOpts = computed(() =>

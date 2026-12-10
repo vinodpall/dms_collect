@@ -5,7 +5,6 @@ import { MODES, OPS, SCEN, TODAY, type ModeKey, type ScenKey, type TaskStatus } 
 import { clamp, rng } from '@/utils'
 import { useSettings } from './settings'
 import { cfgDef, cfgText, useDevices, type Device } from './devices'
-import { useAlerts } from './alerts'
 import { toast } from '@/composables/toast'
 
 export interface TaskLog { t: string; m: string }
@@ -39,32 +38,19 @@ export interface Task {
 export const STAGE_NAMES = ['任务配置', '设备自检', '场景复位与采集', '数据校验', '入库上传']
 
 export interface Episode { file: string; dur: number; size: number; integrity: number; sync: number; score: number; verdict: 'ok' | 'warn' | 'fail' }
-/** 采集历史（Episode 粒度）：采集产出 + 视频上传 + LeRobot 导入 */
-export type HistSource = ModeKey | 'video' | 'lerobot'
+export type HistSource = ModeKey | 'lerobot'
 export type HistState = 'stored' | 'warn' | 'failed' | 'retry'
 export interface HistRow { file: string; source: HistSource; task: string; dataset: string; scen: ScenKey; dur: number; size: number; state: HistState; at: string }
 export const HIST_SRC: Record<string, string> = {
   vr: 'VR 遥操作',
-  umi: 'UMI 手持',
+  umi: '本地目录导入',
   teleop: '主从机械臂',
   mocap: '多目动捕示教',
-  video: '视频上传',
   lerobot: 'LeRobot 导入',
 }
 export const HIST_ST: Record<HistState, ['good' | 'warn' | 'crit' | 'info', string]> = { stored: ['good', '已入库'], warn: ['warn', '带警告入库'], failed: ['crit', '未入库'], retry: ['info', '待重传'] }
 
-const KIT_DEVS: Record<string, string[]> = {
-  vrA: ['DV-001', 'DV-005', 'DV-006', 'DV-012', 'DV-010', 'DV-011'],
-  vrB: ['DV-002', 'DV-013'],
-  umiC: ['DV-007', 'DV-008', 'DV-014'],
-}
-const mk = (id: string, scen: ScenKey, kit: string, name: string, op: number, note: string, status: TaskStatus, done: number, sop: number, updated: string, ts: number): Task => ({
-  id, scen, mode: SCEN[scen].defMode, name, op, note, status, devices: KIT_DEVS[kit].slice(), datasetId: scen === 'qmd' ? 'DS-014' : 'DS-015',
-  params: { ...DEF_PARAMS }, lang: scen === 'qmd' ? '把轮毂放上气密工装，夹紧后充气保压并判定是否合格' : '把防护堵对准轮毂安装孔并压入到位',
-  done, sop, reset: sop >= 1, retry: [], updated, ts, log: [],
-})
-
-/** 从所选设备带出主视频参数（优先相机，其次 UMI 腕部相机） */
+/** 从所选设备带出主视频参数（优先相机，其次腕部相机） */
 function paramsOf(ids: string[], autoRetry = true): Params {
   const dv = useDevices()
   const ds = ids.map((id) => dv.byId(id)).filter((d): d is Device => !!d)
@@ -73,32 +59,11 @@ function paramsOf(ids: string[], autoRetry = true): Params {
 }
 
 export const useTasks = defineStore('tasks', () => {
-  const list = ref<Task[]>([
-    mk('TK-0138', 'qmd', 'vrA', '19 寸铝合金轮毂 · 第 3 批', 0, '夜班复采，注意工件表面反光', 'running', 362, 1, '16:14', 974),
-    mk('TK-0137', 'fhd', 'umiC', '18 寸防护堵 · 快速节拍', 1, '', 'running', 214, 1, '16:09', 969),
-    mk('TK-0136', 'qmd', 'vrB', '20 寸轮毂 · 第 2 批', 2, '', 'paused', 188, 1, '15:20', 920),
-    mk('TK-0135', 'fhd', 'umiC', '19 寸防护堵 · 多操作员', 3, '', 'ready', 0, 0, '14:40', 880),
-    mk('TK-0134', 'qmd', 'vrA', '18 寸轮毂 · 第 1 批', 0, '', 'ready', 96, 0, '13:05', 785),
-    mk('TK-0139', 'qmd', 'vrA', '19 寸轮毂 · 第 4 批', 2, '', 'draft', 0, 0, '12:30', 750),
-    mk('TK-0133', 'fhd', 'umiC', '20 寸防护堵 · 标准节拍', 1, '', 'done', 500, 0, '昨天 17:48', -372),
-    mk('TK-0132', 'qmd', 'vrA', '19 寸轮毂 · 第 2 批', 0, '', 'done', 500, 0, '昨天 16:30', -450),
-    mk('TK-0131', 'fhd', 'umiC', '18 寸防护堵 · 第 1 批', 3, '', 'done', 500, 0, '10-11 17:02', -1840),
-    mk('TK-0130', 'qmd', 'vrA', '20 寸轮毂 · 第 1 批', 2, '', 'done', 500, 0, '10-10 16:55', -3290),
-    mk('TK-0129', 'fhd', 'umiC', '19 寸防护堵 · 第 1 批', 1, '', 'done', 500, 0, '10-09 17:20', -4720),
-    mk('TK-0128', 'qmd', 'vrA', '18 寸轮毂 · 试采', 0, '', 'cancel', 32, 0, '10-08 11:12', -6000),
-  ])
-  list.value.filter((t) => t.status === 'running' || t.status === 'paused').forEach((t, i) => { t.session = { eps: [23, 17, 9][i] ?? 5, marks: [], fails: i === 0 ? 1 : 0, sec: 0 } })
-  list.value[1].retry = ['UMI_FHD_20261013_212_LM.bag']
-
-  /** 导入与上传的数据（采集历史） */
-  const imports = ref<HistRow[]>([
-    { file: 'hub_inspect_demo_01.mp4', source: 'video', task: '—', dataset: 'DS-016', scen: 'qmd', dur: 24, size: 0.21, state: 'stored', at: '今天 10:12' },
-    { file: 'hub_inspect_demo_02.mp4', source: 'video', task: '—', dataset: 'DS-016', scen: 'qmd', dur: 31, size: 0.27, state: 'warn', at: '今天 10:12' },
-    { file: 'lerobot/plug_insert_v2 · ep_000~039', source: 'lerobot', task: '—', dataset: 'DS-009', scen: 'fhd', dur: 18, size: 3.6, state: 'stored', at: '10-11 09:30' },
-  ])
+  const list = ref<Task[]>([])
+  const imports = ref<HistRow[]>([])
 
   const byId = (id: string) => list.value.find((t) => t.id === id)
-  const nextId = () => 'TK-' + String(Math.max(...list.value.map((t) => parseInt(t.id.slice(3), 10))) + 1).padStart(4, '0')
+  const nextId = () => 'TK-' + String(Math.max(0, ...list.value.map((t) => parseInt(t.id.slice(3), 10) || 0)) + 1).padStart(4, '0')
   /** 设备被哪个“采集中 / 已暂停”的任务占用（同一台设备同一时间只能服务一个任务） */
   function occupant(devId: string, exceptId?: string) {
     return list.value.find((t) => t.id !== exceptId && (t.status === 'running' || t.status === 'paused') && t.devices.includes(devId))?.id
@@ -140,9 +105,26 @@ export const useTasks = defineStore('tasks', () => {
     return [...imports.value, ...out]
   }
   function create(w: { scen: ScenKey; mode: ModeKey; name: string; note: string; op: number; devices: string[]; datasetId: string; params: Params; lang: string }, status: TaskStatus): Task {
-    const t = mk(nextId(), w.scen, 'vrA', w.name, w.op, w.note, status, 0, 0, '刚刚', 1000)
-    Object.assign(t, { mode: w.mode, devices: w.devices.slice(), datasetId: w.datasetId, params: paramsOf(w.devices, w.params.autoRetry), lang: w.lang, reset: false })
-    t.log = [{ t: '刚刚', m: '任务创建：' + MODES[w.mode].name + '，选用设备 ' + w.devices.length + ' 台，目标数据集 ' + w.datasetId }]
+    const t: Task = {
+      id: nextId(),
+      scen: w.scen,
+      mode: w.mode,
+      name: w.name,
+      op: w.op,
+      note: w.note,
+      status,
+      devices: w.devices.slice(),
+      datasetId: w.datasetId,
+      params: paramsOf(w.devices, w.params.autoRetry),
+      lang: w.lang,
+      done: 0,
+      sop: 0,
+      reset: false,
+      retry: [],
+      updated: '刚刚',
+      ts: 1000,
+      log: [{ t: '刚刚', m: '任务创建：' + (MODES[w.mode]?.name || w.mode) + '，选用设备 ' + w.devices.length + ' 台，目标数据集 ' + w.datasetId }],
+    }
     list.value.unshift(t)
     return t
   }
@@ -240,7 +222,6 @@ export const useTasks = defineStore('tasks', () => {
     v.fail = Math.min(v.total, fail); v.warn = Math.min(v.total - v.fail, warn); v.pass = v.total - v.fail - v.warn
     v.state = 'done'
     addLog(t, '自动校验完成：通过 ' + v.pass + ' 条，警告 ' + v.warn + ' 条，不通过 ' + v.fail + ' 条')
-    useAlerts().add({ level: 'info', title: '任务 ' + t.id + ' 数据校验完成', desc: '请回放抽查后确认入库', time: '刚刚', route: 'tasks' })
     toast('任务 ' + t.id + ' 自动校验完成，请确认校验结果')
     touch(t)
   }

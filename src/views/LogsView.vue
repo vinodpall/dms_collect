@@ -36,14 +36,14 @@ const moduleOptions = [
 
 const auditCols = [
   { title: '序号', key: 'seq', width: 64, align: 'center' as const },
-  { title: '操作时间', key: 'time', width: 160, ellipsis: true, align: 'center' as const },
-  { title: '操作人', key: 'user', width: 105, ellipsis: true, align: 'center' as const },
-  { title: '业务模块', key: 'moduleName', width: 105, ellipsis: true, align: 'center' as const },
-  { title: '操作动作', key: 'action', width: 115, ellipsis: true, align: 'center' as const },
-  { title: '目标对象', key: 'target', width: 140, ellipsis: true, align: 'center' as const },
-  { title: '状态', key: 'status', width: 90, align: 'center' as const },
-  { title: '业务说明', key: 'summary', ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'act', width: 80, align: 'center' as const },
+  { title: '操作时间', key: 'time', width: 165, ellipsis: true },
+  { title: '操作人', key: 'user', width: 105, ellipsis: true },
+  { title: '业务模块', key: 'moduleName', width: 110, ellipsis: true },
+  { title: '操作动作', key: 'action', width: 115, ellipsis: true },
+  { title: '目标对象', key: 'target', width: 145, ellipsis: true },
+  { title: '状态', key: 'status', width: 92, align: 'center' as const },
+  { title: '业务说明', key: 'summary', ellipsis: true },
+  { title: '操作', key: 'act', width: 84, align: 'center' as const },
 ]
 
 function buildQueryParams() {
@@ -185,16 +185,16 @@ const algLevelOptions = ref<ProcLogOption[]>([
 const algStageOptions = ref<ProcLogOption[]>([])
 
 const algCols = [
-  { title: '日志编号', key: 'code', width: 120, ellipsis: true, align: 'center' as const },
-  { title: '处理对象 / 批次', key: 'target', width: 170, ellipsis: true, align: 'center' as const },
-  { title: '记录时间', key: 'time', width: 155, ellipsis: true, align: 'center' as const },
-  { title: '处理阶段', key: 'stage', width: 125, ellipsis: true, align: 'center' as const },
-  { title: '处理节点', key: 'node', width: 140, ellipsis: true, align: 'center' as const },
+  { title: '日志编号', key: 'code', width: 125, ellipsis: true },
+  { title: '处理对象 / 批次', key: 'target', width: 175, ellipsis: true },
+  { title: '记录时间', key: 'time', width: 160, ellipsis: true },
+  { title: '处理阶段', key: 'stage', width: 125, ellipsis: true },
+  { title: '处理节点', key: 'node', width: 140, ellipsis: true },
   { title: '级别', key: 'level', width: 82, align: 'center' as const },
   { title: '状态', key: 'state', width: 92, align: 'center' as const },
-  { title: '耗时', key: 'durationMs', width: 90, align: 'center' as const },
-  { title: '执行输出', key: 'message', ellipsis: true, align: 'center' as const },
-  { title: '操作', key: 'act', width: 76, align: 'center' as const },
+  { title: '耗时', key: 'durationMs', width: 95 },
+  { title: '执行输出', key: 'message', ellipsis: true },
+  { title: '操作', key: 'act', width: 80, align: 'center' as const },
 ]
 
 function fmtLogTime(raw?: string | null) {
@@ -589,12 +589,12 @@ async function exportAlgCsv() {
 
       <div v-if="formatJson(detailModal.entry.before)" class="field">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px">变更前快照 (Before Data)</div>
-        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#fca5a5;border-radius:6px;font-size:12px">{{ formatJson(detailModal.entry.before) }}</pre>
+        <pre class="diff-pre" style="padding:10px 12px;background:var(--code-bg);color:var(--crit);border:1px solid var(--line);border-radius:6px;font-size:12px">{{ formatJson(detailModal.entry.before) }}</pre>
       </div>
 
       <div v-if="formatJson(detailModal.entry.after)" class="field">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px">变更后快照 (After Data)</div>
-        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#a5f3fc;border-radius:6px;font-size:12px">{{ formatJson(detailModal.entry.after) }}</pre>
+        <pre class="diff-pre" style="padding:10px 12px;background:var(--code-bg);color:var(--accent-text);border:1px solid var(--line);border-radius:6px;font-size:12px">{{ formatJson(detailModal.entry.after) }}</pre>
       </div>
     </div>
   </a-drawer>
@@ -644,7 +644,7 @@ async function exportAlgCsv() {
         <div class="detail-row"><span class="k">开始时间</span><span class="v num">{{ fmtLogTime(algDetailModal.log.started_at) }}</span></div>
         <div class="detail-row"><span class="k">结束时间</span><span class="v num">{{ fmtLogTime(algDetailModal.log.finished_at) }}</span></div>
         <div v-if="algDetailModal.log.error_code" class="detail-row" style="grid-column: span 2">
-          <span class="k">错误码</span><span class="v mono" style="color:#FF9C9C">{{ algDetailModal.log.error_code }}</span>
+          <span class="k">错误码</span><span class="v mono" style="color:var(--crit)">{{ algDetailModal.log.error_code }}</span>
         </div>
         <div class="detail-row" style="grid-column: span 2">
           <span class="k">执行摘要</span><span class="v">{{ algDetailModal.log.message || '—' }}</span>
@@ -663,12 +663,12 @@ async function exportAlgCsv() {
             复制输出
           </a-button>
         </div>
-        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#a5f3fc;border-radius:6px;font-size:12px;max-height:340px">{{ algDetailModal.log.details || algDetailModal.log.message || '暂无输出' }}</pre>
+        <pre class="diff-pre" style="padding:10px 12px;background:var(--code-bg);color:var(--accent-text);border:1px solid var(--line);border-radius:6px;font-size:12px;max-height:340px">{{ algDetailModal.log.details || algDetailModal.log.message || '暂无输出' }}</pre>
       </div>
 
       <div v-if="formatJson(algDetailModal.log.result)" class="field">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px">原始结果数据 (Result)</div>
-        <pre class="diff-pre" style="padding:10px 12px;background:#090d16;color:#cbd5e1;border-radius:6px;font-size:12px">{{ formatJson(algDetailModal.log.result) }}</pre>
+        <pre class="diff-pre" style="padding:10px 12px;background:var(--code-bg);color:var(--text);border:1px solid var(--line);border-radius:6px;font-size:12px">{{ formatJson(algDetailModal.log.result) }}</pre>
       </div>
     </div>
   </a-drawer>

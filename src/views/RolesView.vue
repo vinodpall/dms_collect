@@ -409,7 +409,7 @@ onMounted(async () => {
   flex: none;
   padding: 10px 16px;
   border-top: 1px solid var(--line);
-  background: rgba(16, 33, 55, 0.92);
+  background: var(--surface-2);
 }
 .r-save-wrap :deep(.savebar) {
   position: static;

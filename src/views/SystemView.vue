@@ -24,9 +24,9 @@ const wl = reactive({ v: '', remark: '', err: '', busy: false })
 const wlPage = ref(1)
 const wlCols = [
   { title: '序号', key: 'idx', width: 70, align: 'center' as const },
-  { title: 'IP 地址 / CIDR 网段', dataIndex: 'cidr', key: 'cidr', width: 190, ellipsis: true, align: 'center' as const },
-  { title: '备注', key: 'remark', ellipsis: true, align: 'center' as const },
-  { title: '添加时间', key: 'created', width: 165, ellipsis: true, align: 'center' as const },
+  { title: 'IP 地址 / CIDR 网段', dataIndex: 'cidr', key: 'cidr', width: 195, ellipsis: true },
+  { title: '备注', key: 'remark', ellipsis: true },
+  { title: '添加时间', key: 'created', width: 165, ellipsis: true },
   { title: '访问策略', key: 'st', width: 110, align: 'center' as const },
   { title: '操作', key: 'act', width: 100, align: 'center' as const },
 ]

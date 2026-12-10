@@ -61,7 +61,7 @@ const rows = computed(() => {
       (st.cal === 'all' || (st.cal === 'yes') === !!d.calib) &&
       (!q || [d.id, d.name, d.loc, d.type, d.station, d.model, d.serialNo].some((x) => (x || '').toLowerCase().includes(q)))
   )
-  return out.slice().sort((a, b) => a.id.localeCompare(b.id, 'zh'))
+  return out.slice().sort((a, b) => String(a.id || '').localeCompare(String(b.id || ''), 'zh'))
 })
 
 watch(
@@ -73,16 +73,16 @@ watch(
 
 const columns = computed(() => [
   { title: '序号', key: 'seq', width: 64, align: 'center' as const },
-  { title: '设备编号', key: 'code', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '设备名称', key: 'name', width: 165, ellipsis: true, align: 'center' as const },
-  { title: '类型', dataIndex: 'type', key: 'type', width: 95, ellipsis: true, align: 'center' as const },
-  { title: '型号', key: 'model', width: 115, ellipsis: true, align: 'center' as const },
-  { title: '所属工位', dataIndex: 'station', key: 'station', width: 120, ellipsis: true, align: 'center' as const },
-  { title: '位置', key: 'loc', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '状态', key: 'st', width: 85, align: 'center' as const },
-  { title: '标定', key: 'calib', width: 125, align: 'center' as const },
-  { title: '当前占用', key: 'occ', width: 110, ellipsis: true, align: 'center' as const },
-  { title: '固件', key: 'fw', width: 90, ellipsis: true, align: 'center' as const },
+  { title: '设备编号', key: 'code', width: 115, ellipsis: true },
+  { title: '设备名称', key: 'name', width: 165, ellipsis: true },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 100, ellipsis: true },
+  { title: '型号', key: 'model', width: 120, ellipsis: true },
+  { title: '所属工位', dataIndex: 'station', key: 'station', width: 120, ellipsis: true },
+  { title: '位置', key: 'loc', width: 110, ellipsis: true },
+  { title: '状态', key: 'st', width: 88, align: 'center' as const },
+  { title: '标定', key: 'calib', width: 120, align: 'center' as const },
+  { title: '当前占用', key: 'occ', width: 115, ellipsis: true },
+  { title: '固件', key: 'fw', width: 95, ellipsis: true },
   { title: '操作', key: 'act', width: 120, align: 'center' as const },
 ])
 

@@ -19,7 +19,7 @@ import { useSession } from '@/stores/session'
 import { confirmDlg } from '@/composables/confirm'
 import { toast } from '@/composables/toast'
 
-export type ImportMode = 'video' | 'umi_upload' | 'umi_server'
+export type ImportMode = 'umi_upload' | 'umi_server'
 
 const props = defineProps<{
   open: boolean
@@ -37,7 +37,7 @@ const dict = useDict()
 const session = useSession()
 const mayOperate = computed(() => session.can('tasks'))
 
-const mode = ref<ImportMode>('video')
+const mode = ref<ImportMode>('umi_server')
 const sceneId = ref<number | undefined>(undefined)
 const datasetMode = ref<'existing' | 'new'>('existing')
 const datasetId = ref<number | undefined>(undefined)
@@ -57,7 +57,6 @@ interface LocalFileItem {
 }
 const pickedFiles = ref<LocalFileItem[]>([])
 const dirInputRef = ref<HTMLInputElement | null>(null)
-const videoInputRef = ref<HTMLInputElement | null>(null)
 const skippedFiles = ref<string[]>([])
 
 /* 服务器目录录制 */
@@ -358,7 +357,7 @@ watch(
       return
     }
     resetCreateState()
-    mode.value = props.initialMode || 'video'
+    mode.value = props.initialMode || 'umi_server'
     if (!sceneId.value || !dict.scenes.some((s) => s.id === sceneId.value)) {
       sceneId.value = dict.scenes[0]?.id
     }
@@ -390,31 +389,6 @@ onBeforeUnmount(() => {
   uploadAbort?.abort()
 })
 
-function onPickVideoFiles(e: Event) {
-  const input = e.target as HTMLInputElement
-  const list = Array.from(input.files || [])
-  input.value = ''
-  errorBanner.value = ''
-  const existing = new Set(pickedFiles.value.map((f) => f.name))
-  for (const file of list) {
-    if (!/\.(mp4|mov|mkv)$/i.test(file.name)) {
-      toast(`${file.name} 格式不支持，仅支持 mp4 / mov / mkv`, { type: 'warn' })
-      continue
-    }
-    if (file.size > MAX_FILE_SIZE) {
-      toast(`${file.name} 超过 5 GB 限制`, { type: 'warn' })
-      continue
-    }
-    if (existing.has(file.name)) continue
-    if (pickedFiles.value.length >= MAX_FILES) {
-      toast(`单次最多选择 ${MAX_FILES} 个文件`, { type: 'warn' })
-      break
-    }
-    existing.add(file.name)
-    pickedFiles.value.push({ name: file.name, size: file.size, file, status: 'pending', loaded: 0 })
-  }
-}
-
 function onPickUmiDir(e: Event) {
   const input = e.target as HTMLInputElement
   const list = Array.from(input.files || [])
@@ -439,7 +413,7 @@ function onPickUmiDir(e: Event) {
   pickedFiles.value = next
   const hasMeta = next.some((f) => /(^|\/)meta_info\.json$/i.test(f.name))
   if (next.length && !hasMeta) {
-    errorBanner.value = '所选目录中未检测到 meta_info.json，请选择 UMI 设备目录或其上一级录制目录'
+    errorBanner.value = '所选目录中未检测到 meta_info.json，请选择包含 meta_info.json 的本地录制目录'
   }
 }
 
@@ -463,10 +437,7 @@ const step1Done = computed(() => Boolean(sceneId.value) && datasetReady.value)
 
 const step2Done = computed(() => {
   if (mode.value === 'umi_server') return selectedDirs.value.length > 0
-  if (mode.value === 'umi_upload') {
-    return pickedFiles.value.length > 0 && pickedFiles.value.some((f) => /(^|\/)meta_info\.json$/i.test(f.name))
-  }
-  return pickedFiles.value.length > 0
+  return pickedFiles.value.length > 0 && pickedFiles.value.some((f) => /(^|\/)meta_info\.json$/i.test(f.name))
 })
 
 const missingHint = computed(() => {
@@ -477,8 +448,7 @@ const missingHint = computed(() => {
   }
   if (!step2Done.value) {
     if (mode.value === 'umi_server') return '步骤 2：请勾选至少 1 条「可导入」状态的录制目录'
-    if (mode.value === 'umi_upload') return '步骤 2：请选择包含 meta_info.json 的 UMI 录制目录'
-    return '步骤 2：请选择至少 1 个视频文件'
+    return '步骤 2：请选择包含 meta_info.json 的本地录制目录'
   }
   return ''
 })
@@ -618,7 +588,7 @@ async function submitCreate() {
   submitting.value = true
   try {
     const basePayload: any = {
-      kind: mode.value === 'video' ? 'video' : 'umi',
+      kind: 'umi',
       scene_id: sceneId.value,
     }
     if (datasetMode.value === 'existing') {
@@ -741,21 +711,21 @@ function openExistingJob(id: number) {
 }
 
 const recCols = [
-  { title: '选择', key: 'pick', width: 52, align: 'center' as const },
-  { title: '录制目录', key: 'dir', width: 160, align: 'center' as const, ellipsis: true },
-  { title: '状态', key: 'state', width: 88, align: 'center' as const },
-  { title: '设备 / 位姿', key: 'devices', width: 138, align: 'center' as const, ellipsis: true },
-  { title: '时长', key: 'duration', width: 74, align: 'center' as const },
-  { title: '体量 / 文件', key: 'size', width: 110, align: 'center' as const },
-  { title: '说明 / 操作', key: 'info', align: 'center' as const },
+  { title: '选择', key: 'pick', width: 56, align: 'center' as const },
+  { title: '录制目录', key: 'dir', width: 165, ellipsis: true },
+  { title: '状态', key: 'state', width: 90, align: 'center' as const },
+  { title: '设备 / 位姿', key: 'devices', width: 140, ellipsis: true },
+  { title: '时长', key: 'duration', width: 80, align: 'right' as const },
+  { title: '体量 / 文件', key: 'size', width: 115 },
+  { title: '说明 / 操作', key: 'info' },
 ]
 
 const itemCols = [
   { title: '封面', key: 'thumb', width: 72, align: 'center' as const },
-  { title: '名称', key: 'name', width: 175, align: 'center' as const, ellipsis: true },
-  { title: '结论', key: 'verdict', width: 82, align: 'center' as const },
-  { title: '时长 / 规格', key: 'spec', width: 165, align: 'center' as const, ellipsis: true },
-  { title: '说明', key: 'messages', align: 'center' as const, ellipsis: true },
+  { title: '名称', key: 'name', width: 180, ellipsis: true },
+  { title: '结论', key: 'verdict', width: 84, align: 'center' as const },
+  { title: '时长 / 规格', key: 'spec', width: 165, ellipsis: true },
+  { title: '说明', key: 'messages', ellipsis: true },
   { title: '操作', key: 'act', width: 96, align: 'center' as const },
 ]
 </script>
@@ -772,7 +742,7 @@ const itemCols = [
       <div class="row" style="gap:8px;align-items:center">
         <span>{{ job ? `导入任务 #${job.id}` : '导入数据' }}</span>
         <StatusBadge v-if="job" :kind="STATUS_BADGE[job.status][0]" :text="STATUS_BADGE[job.status][1]" />
-        <span v-if="job" class="tag">{{ job.kind === 'umi' ? (job.origin === 'server' ? 'UMI 服务器目录' : 'UMI 目录上传') : '视频上传' }}</span>
+        <span v-if="job" class="tag">{{ job.kind === 'umi' ? (job.origin === 'server' ? '服务器目录导入' : '本地目录上传') : '历史视频导入' }}</span>
       </div>
     </template>
 
@@ -795,21 +765,11 @@ const itemCols = [
               type="button"
               role="tab"
               class="cyber-tab-item"
-              :class="{ active: mode === 'video' }"
-              @click="mode = 'video'"
-            >
-              <AppIcon name="camera" size="sm" />
-              <span>视频上传</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="cyber-tab-item"
               :class="{ active: mode === 'umi_upload' }"
               @click="mode = 'umi_upload'"
             >
               <AppIcon name="layers" size="sm" />
-              <span>UMI 目录上传</span>
+              <span>本地目录上传</span>
             </button>
             <button
               v-if="serverImportEnabled"
@@ -870,7 +830,7 @@ const itemCols = [
                 <a-input
                   v-else
                   v-model:value="datasetName"
-                  placeholder="输入新草稿数据集名称（如：12 月 UMI 实采）"
+                  placeholder="输入新草稿数据集名称（如：12 月实采批次）"
                   :maxlength="80"
                   allow-clear
                 />
@@ -884,7 +844,7 @@ const itemCols = [
               <div class="row" style="gap:8px;align-items:center">
                 <span class="imp-step-num">{{ step1Done && step2Done ? '✓' : '2' }}</span>
                 <b>
-                  {{ mode === 'umi_server' ? '勾选服务器录制目录' : mode === 'umi_upload' ? '选择 UMI 原始目录' : '选择视频文件' }}
+                  {{ mode === 'umi_server' ? '勾选服务器录制目录' : '选择本地录制目录' }}
                 </b>
               </div>
               <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:nowrap">
@@ -911,35 +871,9 @@ const itemCols = [
             </div>
 
             <div class="imp-step-body">
-              <!-- 模式 A：视频上传 -->
-              <template v-if="mode === 'video'">
-                <a-form-item label="支持 mp4 / mov / mkv，单文件 ≤ 5 GB，最多 2000 个" style="margin-bottom:0">
-                  <input
-                    ref="videoInputRef"
-                    type="file"
-                    multiple
-                    accept=".mp4,.mov,.mkv"
-                    style="display:none"
-                    @change="onPickVideoFiles"
-                  />
-                  <div class="imp-drop" @click="videoInputRef?.click()">
-                    <AppIcon name="download" />
-                    <div>点击选择视频文件（可多选，浏览器直传对象存储）</div>
-                    <small class="muted">已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}</small>
-                  </div>
-                  <div v-if="pickedFiles.length" class="imp-file-list">
-                    <div v-for="(f, idx) in pickedFiles" :key="f.name" class="imp-file-row">
-                      <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
-                      <span class="mono muted">{{ fmtBytes(f.size) }}</span>
-                      <a style="color:var(--crit)" @click="pickedFiles.splice(idx, 1)">移除</a>
-                    </div>
-                  </div>
-                </a-form-item>
-              </template>
-
-              <!-- 模式 B：UMI 原始目录上传 -->
-              <template v-else-if="mode === 'umi_upload'">
-                <a-form-item label="请勿打包成 zip，目录中需包含 meta_info.json" style="margin-bottom:0">
+              <!-- 模式 A：本地目录上传 -->
+              <template v-if="mode === 'umi_upload'">
+                <a-form-item label="请勿打包成 zip，所选目录中需包含 meta_info.json" style="margin-bottom:0">
                   <input
                     ref="dirInputRef"
                     type="file"
@@ -951,7 +885,7 @@ const itemCols = [
                   />
                   <div class="imp-drop" @click="dirInputRef?.click()">
                     <AppIcon name="layers" />
-                    <div>点击选择 UMI 设备目录或其上一级录制目录</div>
+                    <div>点击选择本地采集目录（支持单设备目录或其上一级录制目录）</div>
                     <small class="muted">
                       已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}（将保留相对路径直传）
                     </small>
@@ -968,7 +902,7 @@ const itemCols = [
                 </a-form-item>
               </template>
 
-              <!-- 模式 C：服务器目录导入（仅 UMI） -->
+              <!-- 模式 B：服务器目录导入 -->
               <template v-else>
                 <a-table
                   class="imp-rec-table"
@@ -1356,18 +1290,18 @@ const itemCols = [
 .imp-step {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(13, 27, 46, 0.55);
+  background: var(--surface-2);
   padding: 12px 14px;
   margin-bottom: 12px;
   transition: border-color 0.2s, box-shadow 0.2s, opacity 0.2s;
 }
 .imp-step.active {
-  border-color: rgba(46, 211, 230, 0.72);
-  box-shadow: 0 0 0 1px rgba(46, 211, 230, 0.22), 0 0 18px rgba(46, 211, 230, 0.08);
-  background: rgba(15, 34, 58, 0.78);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  background: var(--surface);
 }
 .imp-step.done {
-  border-color: rgba(61, 187, 128, 0.35);
+  border-color: color-mix(in srgb, var(--good-solid) 38%, var(--line));
 }
 .imp-step.locked .imp-step-body {
   opacity: 0.42;
@@ -1390,17 +1324,17 @@ const itemCols = [
   align-items: center;
   justify-content: center;
   font: 700 11.5px var(--font-mono);
-  background: rgba(148, 163, 184, 0.18);
+  background: var(--surface-3);
   color: var(--muted);
   flex: none;
 }
 .imp-step.active .imp-step-num {
-  background: var(--cyan);
-  color: #061322;
+  background: var(--accent-solid);
+  color: #fff;
 }
 .imp-step.done .imp-step-num {
-  background: #3dbb80;
-  color: #061322;
+  background: var(--good-solid);
+  color: #fff;
 }
 .imp-step-tag {
   font-size: 11.5px;
@@ -1409,17 +1343,17 @@ const itemCols = [
   font-weight: 500;
 }
 .imp-step-tag.active {
-  background: rgba(46, 211, 230, 0.16);
-  color: var(--cyan);
-  border: 1px solid rgba(46, 211, 230, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .imp-step-tag.done {
-  background: rgba(61, 187, 128, 0.15);
-  color: #3dbb80;
-  border: 1px solid rgba(61, 187, 128, 0.3);
+  background: var(--good-soft);
+  color: var(--good);
+  border: 1px solid color-mix(in srgb, var(--good-solid) 30%, transparent);
 }
 .imp-step-tag.locked {
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--surface-3);
   color: var(--muted);
 }
 .imp-row {
@@ -1460,8 +1394,8 @@ const itemCols = [
 .imp-need :deep(.ant-input-affix-wrapper),
 .imp-need :deep(.ant-select-selector),
 .imp-need :deep(.ant-form-item-control-input-content > .ant-input) {
-  border-color: var(--cyan) !important;
-  box-shadow: 0 0 0 2px rgba(46, 211, 230, 0.18) !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-soft) !important;
 }
 .imp-need :deep(.ant-input-affix-wrapper .ant-input) {
   border: none !important;
@@ -1473,12 +1407,12 @@ const itemCols = [
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
-  color: #ffc15c;
+  color: var(--warn);
 }
 .imp-drop {
-  border: 1px dashed rgba(46, 211, 230, 0.42);
-  border-radius: 6px;
-  background: rgba(15, 31, 53, 0.65);
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+  border-radius: 8px;
+  background: var(--surface-2);
   padding: 20px 16px;
   text-align: center;
   cursor: pointer;
@@ -1489,8 +1423,8 @@ const itemCols = [
   transition: border-color 0.15s, background 0.15s;
 }
 .imp-drop:hover {
-  border-color: var(--cyan);
-  background: rgba(38, 198, 218, 0.08);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .imp-file-list {
   margin-top: 8px;
@@ -1498,7 +1432,7 @@ const itemCols = [
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(13, 27, 46, 0.7);
+  background: var(--surface-2);
 }
 .imp-file-row {
   display: grid;
@@ -1507,7 +1441,7 @@ const itemCols = [
   align-items: center;
   padding: 6px 10px;
   font-size: 12.5px;
-  border-bottom: 1px solid rgba(43, 74, 109, 0.45);
+  border-bottom: 1px solid var(--row-line);
 }
 .imp-file-row:last-child {
   border-bottom: none;
@@ -1527,9 +1461,9 @@ const itemCols = [
   margin-bottom: 12px;
 }
 .imp-job-meta > div {
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 8px 12px;
   display: flex;
   flex-direction: column;
@@ -1541,9 +1475,9 @@ const itemCols = [
   color: var(--text);
 }
 .imp-stage-card {
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 14px;
 }
 .imp-summary {
@@ -1551,8 +1485,8 @@ const itemCols = [
   gap: 18px;
   align-items: center;
   padding: 10px 14px;
-  border-radius: 6px;
-  background: rgba(15, 31, 53, 0.72);
+  border-radius: 8px;
+  background: var(--surface-2);
   border: 1px solid var(--line);
   margin-bottom: 12px;
   font-size: 13px;
@@ -1562,8 +1496,8 @@ const itemCols = [
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 6px;
-  background: rgba(15, 31, 53, 0.72);
+  border-radius: 8px;
+  background: var(--surface-2);
   border: 1px solid var(--line);
   margin-bottom: 12px;
   font-size: 13px;

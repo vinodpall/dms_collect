@@ -17,6 +17,6 @@ const toggle = (i: number) => emit('update:stage', props.stage === i ? null : i)
         <div class="n">{{ fmt(pl.countAtStage(i)) }}</div><div class="l">{{ stageLabel(i) }}</div>
       </button>
     </div>
-    <div v-if="stage !== null" style="margin-top: 10px"><button type="button" class="btn ghost sm" @click="emit('update:stage', null)">清除阶段筛选</button></div>
+    <div v-if="stage !== null" style="margin-top: 10px"><a-button size="small" type="text" @click="emit('update:stage', null)">清除阶段筛选</a-button></div>
   </div></div>
 </template>

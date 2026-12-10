@@ -180,13 +180,13 @@ defineExpose({ reload: () => { if (props.id !== null) loadModalData(props.id) } 
                   <span v-if="ep.error" style="color:var(--crit)"> · {{ ep.error }}</span>
                 </div>
               </div>
-              <button
-                type="button"
-                class="btn sm"
-                :disabled="!mayEdit || retryingEpId === ep.id"
+              <a-button
+                size="small"
+                :loading="retryingEpId === ep.id"
+                :disabled="!mayEdit"
                 :title="mayEdit ? undefined : NO_PERM"
                 @click="retryEpisode(ep.id, ep.file_name)"
-              >{{ retryingEpId === ep.id ? '重试中…' : '重试' }}</button>
+              >重试</a-button>
             </div>
           </div>
         </div>
@@ -194,9 +194,9 @@ defineExpose({ reload: () => { if (props.id !== null) loadModalData(props.id) } 
         <div>
           <div class="row between" style="margin-bottom:8px">
             <span style="font-size:12.5px;color:var(--muted)">处理日志输出<template v-if="logTotal > 0">（共 {{ logTotal }} 条）</template></span>
-            <button type="button" class="btn ghost sm" :disabled="loadingLogs" @click="refreshLogs">
-              <AppIcon name="refresh" size="sm" />{{ loadingLogs ? '刷新中…' : '刷新日志' }}
-            </button>
+            <a-button size="small" type="text" :loading="loadingLogs" @click="refreshLogs">
+              <AppIcon v-if="!loadingLogs" name="refresh" size="sm" />刷新日志
+            </a-button>
           </div>
           <div class="logbox" tabindex="0" aria-label="处理日志">
             <template v-if="loadingLogs && !logs.length">加载日志中…</template>
@@ -210,16 +210,16 @@ defineExpose({ reload: () => { if (props.id !== null) loadModalData(props.id) } 
     </template>
     <template #footer>
       <div v-if="b" style="display: flex; justify-content: flex-end; gap: 8px">
-        <button type="button" class="btn" @click="emit('close')">关闭</button>
-        <button v-if="toAnn" type="button" class="btn primary" @click="goAnn">{{ b.stage === 2 ? '去标注' : '去审核' }}</button>
-        <button
+        <a-button @click="emit('close')">关闭</a-button>
+        <a-button v-if="toAnn" type="primary" @click="goAnn">{{ b.stage === 2 ? '去标注' : '去审核' }}</a-button>
+        <a-button
           v-if="isFail"
-          type="button"
-          class="btn primary"
-          :disabled="!mayEdit || retrying || loadingDetail"
+          type="primary"
+          :loading="retrying"
+          :disabled="!mayEdit || loadingDetail"
           :title="mayEdit ? undefined : NO_PERM"
           @click="emit('retry', b.numericId)"
-        >{{ retrying ? '提交中…' : '重试失败条目' }}</button>
+        >重试失败条目</a-button>
       </div>
     </template>
   </a-drawer>
@@ -234,12 +234,12 @@ defineExpose({ reload: () => { if (props.id !== null) loadModalData(props.id) } 
 .stage-dist-item {
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-soft, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  background: var(--surface-2);
   text-align: center;
 }
 .stage-dist-item.fail {
-  border-color: rgba(239, 68, 68, 0.45);
+  border-color: var(--crit);
 }
 .stage-dist-name {
   font-size: 11px;

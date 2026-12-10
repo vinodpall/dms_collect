@@ -195,7 +195,7 @@ function onFinished() {
 .sig-card {
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(15, 31, 53, 0.72);
+  background: var(--surface-2);
   padding: 10px 12px 6px;
 }
 .sig-head {

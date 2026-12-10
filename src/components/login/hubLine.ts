@@ -413,34 +413,133 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
 
-  /* 布局：正交视锥适配场景，居中到左侧可用区域 */
+  /* 布局与交互视角：正交视锥居中左侧舞台，支持鼠标微视差与拖拽旋转视角 */
   const BOX = new THREE.Box3(new THREE.Vector3(PCX - PW / 2, -0.16, PCZ - PD / 2), new THREE.Vector3(PCX + PW / 2, 1.6, PCZ + PD / 2))
-  const anchorsW: Record<Anchor, THREE.Vector3> = { test: v3(TX, 1.7, TZ), teleop: v3(OX, 2.0, OZ), umi: v3(BX + 0.5, 1.5, BEND - PITCH) }
+  const anchorsW: Record<Anchor, THREE.Vector3> = {
+    test: v3(TX, 1.82, TZ),
+    teleop: v3(OX, 1.98, OZ),
+    umi: v3(BX + 0.55, 1.72, BEND - PITCH),
+  }
+
+  const baseYaw = Math.atan2(0.62, 1)
+  const basePitch = Math.asin(0.78 / Math.hypot(0.62, 0.78, 1))
+  let hoverYaw = 0, hoverPitch = 0
+  let dragYaw = 0, dragPitch = 0
+  let curYaw = 0, curPitch = 0
+  let zoom = 1, goalZoom = 1
+  let dragging = false, lastX = 0, lastY = 0
+  let baseFrustumK = 0.015, viewW = 0, viewH = 0, stageSx = 0, stageSy = 0, boxCx = 0, boxCy = 0
+
+  function applyCameraOrientation(yawOff: number, pitchOff: number) {
+    const y = baseYaw + yawOff
+    const p = Math.max(0.28, Math.min(1.05, basePitch + pitchOff))
+    const cp = Math.cos(p)
+    cam.position.set(
+      target.x + Math.sin(y) * cp * 30,
+      target.y + Math.sin(p) * 30,
+      target.z + Math.cos(y) * cp * 30
+    )
+    cam.lookAt(target)
+    cam.updateMatrixWorld()
+  }
+
+  function emitAnchors() {
+    if (!viewW || !viewH) return
+    const out = {} as Record<Anchor, { x: number; y: number }>
+    for (const key of Object.keys(anchorsW) as Anchor[]) {
+      tmp.copy(anchorsW[key]).project(cam)
+      out[key] = { x: ((tmp.x + 1) / 2) * viewW, y: ((1 - tmp.y) / 2) * viewH }
+    }
+    opt.onLayout(out)
+  }
+
+  function updateFrustum() {
+    if (!viewW || !viewH) return
+    const k = baseFrustumK / zoom
+    cam.left = boxCx - stageSx * k
+    cam.right = boxCx + (viewW - stageSx) * k
+    cam.top = boxCy + stageSy * k
+    cam.bottom = boxCy - (viewH - stageSy) * k
+    cam.updateProjectionMatrix()
+  }
+
   function layout() {
     const w = canvas.clientWidth, h = canvas.clientHeight
     if (!w || !h) return
+    viewW = w; viewH = h
     renderer.setSize(w, h, false); composer.setSize(w, h)
-    const res = opt.reserve(), aw = Math.max(320, w - res), ah = h - 90
-    const fw = aw * (res ? 0.99 : 1.02), fh = ah * 0.94
+    applyCameraOrientation(curYaw, curPitch)
+    const res = opt.reserve(), aw = Math.max(320, w - res), ah = h - 76
+    const fw = aw * (res ? 1.02 : 1.04), fh = ah * 0.96
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
     for (let i = 0; i < 8; i++) {
       tmp.set(i & 1 ? BOX.max.x : BOX.min.x, i & 2 ? BOX.max.y : BOX.min.y, i & 4 ? BOX.max.z : BOX.min.z).applyMatrix4(cam.matrixWorldInverse)
       x0 = Math.min(x0, tmp.x); x1 = Math.max(x1, tmp.x); y0 = Math.min(y0, tmp.y); y1 = Math.max(y1, tmp.y)
     }
-    const k = Math.max((x1 - x0) / fw, (y1 - y0) / fh) // 世界单位 / 像素
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, sx = aw * 0.5, sy = 50 + ah / 2
-    cam.left = cx - sx * k; cam.right = cx + (w - sx) * k; cam.top = cy + sy * k; cam.bottom = cy - (h - sy) * k
-    cam.updateProjectionMatrix()
-    const out = {} as Record<Anchor, { x: number; y: number }>
-    for (const key of Object.keys(anchorsW) as Anchor[]) { tmp.copy(anchorsW[key]).project(cam); out[key] = { x: (tmp.x + 1) / 2 * w, y: (1 - tmp.y) / 2 * h } }
-    opt.onLayout(out)
+    baseFrustumK = Math.max((x1 - x0) / fw, (y1 - y0) / fh)
+    boxCx = (x0 + x1) / 2
+    boxCy = (y0 + y1) / 2
+    stageSx = aw * 0.5
+    stageSy = 38 + ah / 2
+    updateFrustum()
+    emitAnchors()
   }
+
+  const isInLoginCard = (t: EventTarget | null) => t instanceof Element && !!t.closest('.lg-card')
+  const onPointerMove = (e: PointerEvent) => {
+    if (!viewW || !viewH) return
+    if (dragging) {
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX; lastY = e.clientY
+      dragYaw = Math.max(-0.55, Math.min(0.55, dragYaw - dx * 0.0035))
+      dragPitch = Math.max(-0.16, Math.min(0.18, dragPitch + dy * 0.0025))
+      return
+    }
+    const nx = (e.clientX / viewW) * 2 - 1
+    const ny = (e.clientY / viewH) * 2 - 1
+    hoverYaw = -nx * 0.06
+    hoverPitch = ny * 0.032
+  }
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || isInLoginCard(e.target)) return
+    dragging = true
+    lastX = e.clientX; lastY = e.clientY
+  }
+  const onPointerUp = () => { dragging = false }
+  const onWheel = (e: WheelEvent) => {
+    if (isInLoginCard(e.target)) return
+    goalZoom = Math.max(0.88, Math.min(1.22, goalZoom - e.deltaY * 0.0004))
+  }
+  const onDblClick = (e: MouseEvent) => {
+    if (isInLoginCard(e.target)) return
+    dragYaw = 0; dragPitch = 0; goalZoom = 1
+  }
+  window.addEventListener('pointermove', onPointerMove, { passive: true })
+  window.addEventListener('pointerdown', onPointerDown)
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('wheel', onWheel, { passive: true })
+  window.addEventListener('dblclick', onDblClick)
 
   /* 动画 */
   const ease = (x: number) => x * x * (3 - 2 * x)
   const P = 3.4, MV = 1.4 // 节拍：移动 1.4s，停靠作业 2s
   function update(t: number) {
     uTime.value = t
+    // 平滑阻尼跟随鼠标微视差与拖拽角度
+    const goalYaw = hoverYaw + dragYaw
+    const goalPitch = hoverPitch + dragPitch
+    const dYaw = goalYaw - curYaw
+    const dPitch = goalPitch - curPitch
+    const dZoom = goalZoom - zoom
+    if (Math.abs(dYaw) > 0.0002 || Math.abs(dPitch) > 0.0002 || Math.abs(dZoom) > 0.0003) {
+      curYaw += dYaw * 0.08
+      curPitch += dPitch * 0.08
+      zoom += dZoom * 0.1
+      applyCameraOrientation(curYaw, curPitch)
+      updateFrustum()
+      emitAnchors()
+    }
     // 节拍式输送：所有轮毂同步前进一个节距后停靠
     const cyc = Math.floor(t / P), f = t - cyc * P
     const off = (cyc + ease(Math.min(1, f / MV))) * PITCH
@@ -510,6 +609,11 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
     relayout: layout,
     dispose() {
       cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener('dblclick', onDblClick)
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.() })
       composer.dispose(); renderer.dispose()
     },

@@ -4,7 +4,7 @@ import { type PageKey, type RoleKey } from '@/constants'
 import { lsGet, lsSet } from '@/utils'
 import { authApi, getToken, setToken, removeToken, type CurrentUserDetail, type LoginResult } from '@/api'
 
-export type ThemeMode = 'dark'
+export type ThemeMode = 'dark' | 'light'
 
 export interface UserSessionProfile {
   id: string
@@ -233,15 +233,21 @@ export const useSession = defineStore('session', () => {
   }
 
   const SIDE_COLLAPSED_KEY = 'dms_side_collapsed'
-  const theme = ref<ThemeMode>('dark')
-  const dark = computed(() => true)
+  const THEME_KEY = 'dms_theme'
+  const savedTheme = lsGet(THEME_KEY)
+  const theme = ref<ThemeMode>(savedTheme === 'light' ? 'light' : 'dark')
+  const dark = computed(() => theme.value === 'dark')
   const collapsed = ref(lsGet(SIDE_COLLAPSED_KEY) === '1')
   function toggleCollapsed() {
     collapsed.value = !collapsed.value
     lsSet(SIDE_COLLAPSED_KEY, collapsed.value ? '1' : '0')
   }
-  document.documentElement.setAttribute('data-theme', 'dark')
-  document.documentElement.classList.add('cl-theme')
+  function applyTheme(mode: ThemeMode) {
+    if (typeof document === 'undefined') return
+    document.documentElement.setAttribute('data-theme', mode)
+    document.documentElement.classList.add('cl-theme')
+  }
+  applyTheme(theme.value)
 
   function can(actionKey: string): boolean {
     if (isAdmin.value) return true
@@ -263,7 +269,9 @@ export const useSession = defineStore('session', () => {
   }
 
   function toggleTheme() {
-    /* 统一深色赛博主题 */
+    theme.value = theme.value === 'dark' ? 'light' : 'dark'
+    lsSet(THEME_KEY, theme.value)
+    applyTheme(theme.value)
   }
 
   return {

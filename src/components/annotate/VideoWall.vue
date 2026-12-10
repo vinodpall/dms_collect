@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
 .black-mask { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(5, 10, 20, 0.86); color: var(--muted); font-size: 12px; pointer-events: none; }
 .wname { position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: 4px; background: rgba(10, 18, 32, 0.78); color: #DCE8F6; font-size: 11px; }
 .wmeta { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(10, 18, 32, 0.72); color: #9FB6D2; font-size: 10.5px; }
-.vwall-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 220px; border-radius: 8px; background: #0B1628; border: 1px dashed var(--line-strong); color: var(--muted); font-size: 13px; }
+.vwall-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 220px; border-radius: 8px; background: var(--surface-2); border: 1px dashed var(--line-strong); color: var(--muted); font-size: 13px; }
 @media (max-width: 900px) { .wall { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
 @media (max-width: 600px) { .wall { grid-template-columns: 1fr !important; } }
 </style>
