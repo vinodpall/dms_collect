@@ -12,11 +12,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
-export type Anchor = 'test' | 'teleop' | 'umi'
 export interface HubLineOptions {
   /** 右侧登录区宽度（px），场景居中于剩余区域 */
   reserve: () => number
-  onLayout: (pts: Record<Anchor, { x: number; y: number }>) => void
   still?: boolean
 }
 
@@ -415,17 +413,6 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
 
   /* 布局：固定等轴测正交视锥居中左侧舞台 */
   const BOX = new THREE.Box3(new THREE.Vector3(PCX - PW / 2, -0.16, PCZ - PD / 2), new THREE.Vector3(PCX + PW / 2, 1.6, PCZ + PD / 2))
-  const anchorsW: Record<Anchor, THREE.Vector3> = {
-    test: v3(TX, 1.82, TZ),
-    teleop: v3(OX, 1.98, OZ),
-    umi: v3(BX + 0.55, 1.72, BEND - PITCH),
-  }
-  const anchorKeys: Anchor[] = ['test', 'teleop', 'umi']
-  const anchorOut: Record<Anchor, { x: number; y: number }> = {
-    test: { x: 0, y: 0 },
-    teleop: { x: 0, y: 0 },
-    umi: { x: 0, y: 0 },
-  }
 
   function layout() {
     const w = canvas.clientWidth, h = canvas.clientHeight
@@ -444,12 +431,6 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
     cam.left = cx - sx * k; cam.right = cx + (w - sx) * k
     cam.top = cy + sy * k; cam.bottom = cy - (h - sy) * k
     cam.updateProjectionMatrix()
-    for (const key of anchorKeys) {
-      tmp.copy(anchorsW[key]).project(cam)
-      anchorOut[key].x = ((tmp.x + 1) / 2) * w
-      anchorOut[key].y = ((1 - tmp.y) / 2) * h
-    }
-    opt.onLayout(anchorOut)
   }
 
   /* 动画 */

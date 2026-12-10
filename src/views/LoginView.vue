@@ -7,7 +7,6 @@ import { NAV_GROUPS } from '@/constants'
 import { authApi } from '@/api'
 import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
-import type { Anchor } from '@/components/login/hubLine'
 import '@/styles/login.css'
 
 const session = useSession()
@@ -114,42 +113,9 @@ async function cancelReset() {
 
 document.title = '登录 · 数采管理平台'
 
-/* ---------- Three.js 产线主视觉与空间锚点（零 VDOM 重排，直接 GPU translate3d 合成） ---------- */
+/* ---------- Three.js 产线主视觉 ---------- */
 const canvas = ref<HTMLCanvasElement>()
 const root = ref<HTMLElement>()
-const anchorsReady = ref(false)
-const pinEls: Partial<Record<Anchor, HTMLElement>> = {}
-const lastPts: Record<Anchor, { x: number; y: number }> = {
-  test: { x: 0, y: 0 },
-  teleop: { x: 0, y: 0 },
-  umi: { x: 0, y: 0 },
-}
-const PINS: { key: Anchor; code: string; label: string }[] = [
-  { key: 'test', code: 'ST-01', label: '双臂灵巧手检测' },
-  { key: 'teleop', code: 'ST-02', label: 'VR 遥操作示教' },
-  { key: 'umi', code: 'ST-03', label: 'UMI 手持采集' },
-]
-
-function applyPinTransforms(pts: Record<Anchor, { x: number; y: number }>) {
-  for (const p of PINS) {
-    const pt = pts[p.key]
-    lastPts[p.key].x = pt.x
-    lastPts[p.key].y = pt.y
-    const el = pinEls[p.key]
-    if (el) {
-      el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0) translate(-50%, -100%)`
-    }
-  }
-}
-
-function setPinRef(key: Anchor, el: unknown) {
-  if (el instanceof HTMLElement) {
-    pinEls[key] = el
-    const pt = lastPts[key]
-    el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0) translate(-50%, -100%)`
-  }
-}
-
 let api: { dispose(): void } | null = null
 
 onMounted(async () => {
@@ -159,10 +125,6 @@ onMounted(async () => {
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     api = createHubLine(canvas.value, {
       reserve: () => (root.value && root.value.clientWidth > 960 ? Math.min(460, root.value.clientWidth * 0.32) : 0),
-      onLayout: (pts) => {
-        applyPinTransforms(pts)
-        if (!anchorsReady.value) anchorsReady.value = true
-      },
       still: reducedMotion,
     })
   } catch (e) {
@@ -178,23 +140,6 @@ onBeforeUnmount(() => {
   <div ref="root" class="lg-page">
     <canvas ref="canvas" class="lg-canvas" aria-hidden="true" />
     <div class="lg-fx" aria-hidden="true" />
-
-    <!-- 3D 工位空间投影悬浮锚点（直接 GPU translate3d 合成，不触发 Vue 响应式重渲染与布局回流） -->
-    <div v-show="anchorsReady" class="lg-pins" aria-hidden="true">
-      <div
-        v-for="p in PINS"
-        :key="p.key"
-        :ref="(el) => setPinRef(p.key, el)"
-        class="lg-pin"
-      >
-        <span class="lg-pin-pill">
-          <i class="lg-pin-dot" />
-          <em class="lg-pin-code">{{ p.code }}</em>
-          <span>{{ p.label }}</span>
-        </span>
-        <i class="lg-pin-stem" />
-      </div>
-    </div>
 
     <header class="lg-brand">
       <BrandMark />
