@@ -29,7 +29,6 @@
   .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--nav-text); text-align: left; position: relative; white-space: nowrap; }
   .nav-item:hover { background: var(--nav-hover); color: #fff; }
   .nav-item[aria-current="page"] { background: var(--nav-active); color: #fff; font-weight: 500; }
-  .nav-item[aria-current="page"]::before { content: ""; position: absolute; left: -10px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--nav-line); }
   .nav-item .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; }
   .nav-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--crit-solid); color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; font-weight: 600; }
   .nav-badge.soft { background: rgba(255,255,255,.14); color: #E6EEF8; }

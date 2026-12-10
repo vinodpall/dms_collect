@@ -76,11 +76,13 @@
 }
 .lg-pin {
   position: absolute;
-  transform: translate(-50%, -100%);
+  left: 0;
+  top: 0;
+  will-change: transform;
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: lg-fade 0.6s 0.35s both;
+  animation: lg-pin-fade 0.55s 0.3s both;
 }
 .lg-pin-pill {
   display: inline-flex;
@@ -88,9 +90,8 @@
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(12, 27, 46, 0.76);
+  background: rgba(12, 27, 46, 0.88);
   border: 1px solid rgba(46, 211, 230, 0.36);
-  backdrop-filter: blur(8px);
   box-shadow: 0 6px 18px rgba(4, 12, 24, 0.38);
   font-size: 11.5px;
   color: #e6f4fc;
@@ -296,8 +297,9 @@
 @keyframes lg-down {
   from { opacity: 0; transform: translateY(-10px); }
 }
-@keyframes lg-fade {
-  from { opacity: 0; transform: translate(-50%, calc(-100% + 6px)); }
+@keyframes lg-pin-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @keyframes lg-card {
   from { opacity: 0; transform: translateX(22px); }

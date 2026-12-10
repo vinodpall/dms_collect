@@ -271,8 +271,8 @@ function dotTex() {
 
 /* ---------------- 场景 ---------------- */
 export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
   renderer.setClearColor(new THREE.Color(BG).convertSRGBToLinear(), 1) // 经 OutputPass 再做一次 sRGB 编码，这里预先线性化
   const scene = new THREE.Scene()
   scene.add(new THREE.HemisphereLight(0x9fdcff, 0x0d1c30, 0.7))
@@ -443,14 +443,20 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
     cam.updateMatrixWorld()
   }
 
+  const anchorKeys: Anchor[] = ['test', 'teleop', 'umi']
+  const anchorOut: Record<Anchor, { x: number; y: number }> = {
+    test: { x: 0, y: 0 },
+    teleop: { x: 0, y: 0 },
+    umi: { x: 0, y: 0 },
+  }
   function emitAnchors() {
     if (!viewW || !viewH) return
-    const out = {} as Record<Anchor, { x: number; y: number }>
-    for (const key of Object.keys(anchorsW) as Anchor[]) {
+    for (const key of anchorKeys) {
       tmp.copy(anchorsW[key]).project(cam)
-      out[key] = { x: ((tmp.x + 1) / 2) * viewW, y: ((1 - tmp.y) / 2) * viewH }
+      anchorOut[key].x = ((tmp.x + 1) / 2) * viewW
+      anchorOut[key].y = ((1 - tmp.y) / 2) * viewH
     }
-    opt.onLayout(out)
+    opt.onLayout(anchorOut)
   }
 
   function updateFrustum() {
@@ -496,6 +502,7 @@ export function createHubLine(canvas: HTMLCanvasElement, opt: HubLineOptions) {
       dragPitch = Math.max(-0.16, Math.min(0.18, dragPitch + dy * 0.0025))
       return
     }
+    if (isInLoginCard(e.target)) return
     const nx = (e.clientX / viewW) * 2 - 1
     const ny = (e.clientY / viewH) * 2 - 1
     hoverYaw = -nx * 0.06
