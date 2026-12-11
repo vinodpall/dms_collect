@@ -228,16 +228,16 @@ const epCustomRow = (r: EpisodeListItem) => ({
 })
 
 const histCols = [
-  { title: '封面', key: 'thumb', width: 76, align: 'center' as const },
-  { title: '文件名', key: 'file_name', width: 230, ellipsis: true },
-  { title: '来源', key: 'source', width: 110, ellipsis: true },
-  { title: '场景', key: 'scene_name', width: 130, ellipsis: true },
-  { title: '数据集', key: 'dataset_name', width: 140, ellipsis: true },
-  { title: '时长', key: 'duration_ms', width: 92, align: 'right' as const },
-  { title: '体量', key: 'size_bytes', width: 105, align: 'right' as const },
-  { title: '校验结论', key: 'verdict', width: 100, align: 'center' as const },
-  { title: '录制时间', key: 'recorded_at', width: 145, ellipsis: true },
-  { title: '操作', key: 'act', width: 92, align: 'center' as const },
+  { title: '封面', key: 'thumb', width: 68, align: 'center' as const },
+  { title: '文件名', key: 'file_name', ellipsis: true },
+  { title: '来源', key: 'source', width: 98, ellipsis: true },
+  { title: '场景', key: 'scene_name', ellipsis: true },
+  { title: '数据集', key: 'dataset_name', ellipsis: true },
+  { title: '时长', key: 'duration_ms', width: 84, align: 'right' as const },
+  { title: '体量', key: 'size_bytes', width: 96, align: 'right' as const },
+  { title: '校验结论', key: 'verdict', width: 92, align: 'center' as const },
+  { title: '录制时间', key: 'recorded_at', width: 138, ellipsis: true },
+  { title: '操作', key: 'act', width: 86, align: 'center' as const },
 ]
 
 /* ---------- Tab 3：导入记录（对接 GET /api/v1/collect/imports） ---------- */
@@ -308,14 +308,14 @@ const impCustomRow = (r: ImportJobListItem) => ({
 })
 
 const impCols = [
-  { title: '导入编号', key: 'id', width: 96 },
-  { title: '导入方式', key: 'kind', width: 145, ellipsis: true },
-  { title: '状态', key: 'status', width: 100, align: 'center' as const },
-  { title: '进度', key: 'progress', width: 160, ellipsis: true },
-  { title: '文件数 / 体量', key: 'size', width: 145, ellipsis: true },
-  { title: '校验 / 入库', key: 'summary', width: 170, ellipsis: true },
-  { title: '创建时间', key: 'created_at', width: 148, ellipsis: true },
-  { title: '操作', key: 'act', width: 92, align: 'center' as const },
+  { title: '导入编号', key: 'id', width: 88 },
+  { title: '导入方式', key: 'kind', width: 132, ellipsis: true },
+  { title: '状态', key: 'status', width: 92, align: 'center' as const },
+  { title: '进度', key: 'progress', ellipsis: true },
+  { title: '文件数 / 体量', key: 'size', width: 136, ellipsis: true },
+  { title: '校验 / 入库', key: 'summary', ellipsis: true },
+  { title: '创建时间', key: 'created_at', width: 140, ellipsis: true },
+  { title: '操作', key: 'act', width: 84, align: 'center' as const },
 ]
 
 watch(tab, (v) => {

@@ -200,15 +200,15 @@ async function remove(u: UserRow) {
 }
 
 const columns = [
-  { title: '用户', key: 'user', width: 140, ellipsis: true },
-  { title: '账号', key: 'account', width: 120, ellipsis: true },
-  { title: '角色', key: 'role', width: 120, ellipsis: true },
-  { title: '部门', key: 'dept', width: 115, ellipsis: true },
-  { title: '联系电话', key: 'phone', width: 135, ellipsis: true },
-  { title: '邮箱', key: 'email', width: 175, ellipsis: true },
-  { title: '最近登录', key: 'last', width: 148, ellipsis: true },
-  { title: '状态', key: 'on', width: 115, align: 'center' as const },
-  { title: '操作', key: 'act', width: 170, align: 'center' as const },
+  { title: '用户', key: 'user', ellipsis: true },
+  { title: '账号', key: 'account', width: 108, ellipsis: true },
+  { title: '角色', key: 'role', width: 110, ellipsis: true },
+  { title: '部门', key: 'dept', ellipsis: true },
+  { title: '联系电话', key: 'phone', width: 122, ellipsis: true },
+  { title: '邮箱', key: 'email', ellipsis: true },
+  { title: '最近登录', key: 'last', width: 140, ellipsis: true },
+  { title: '状态', key: 'on', width: 104, align: 'center' as const },
+  { title: '操作', key: 'act', width: 156, align: 'center' as const },
 ]
 </script>
 
@@ -239,7 +239,7 @@ const columns = [
       :columns="columns"
       :data-source="access.users"
       :loading="access.loadingUsers"
-      :scroll="{ x: 1120 }"
+      :scroll="access.users.length ? { x: 'max-content' } : undefined"
       :pagination="{
         current: st.page,
         pageSize: 10,

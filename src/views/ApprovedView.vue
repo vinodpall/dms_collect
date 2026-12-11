@@ -159,15 +159,15 @@ function closeDrawer() {
 }
 
 const columns = [
-  { title: '序号', key: 'seq', width: 64, align: 'center' as const },
-  { title: '编号 / 文件', key: 'file', minWidth: 220 },
-  { title: '所属场景', key: 'scene', width: 150 },
-  { title: '时长 / 切片', key: 'dur', width: 150 },
-  { title: '覆盖率', key: 'cov', width: 90, align: 'center' as const },
-  { title: '标注员', key: 'owner', width: 110 },
-  { title: '审核方式 / 审核员', key: 'review', width: 170 },
-  { title: '通过时间', key: 'approved_at', width: 155 },
-  { title: '操作', key: 'act', width: 100, align: 'center' as const },
+  { title: '序号', key: 'seq', width: 56, align: 'center' as const },
+  { title: '编号 / 文件', key: 'file', ellipsis: true },
+  { title: '所属场景', key: 'scene', ellipsis: true },
+  { title: '时长 / 切片', key: 'dur', width: 132 },
+  { title: '覆盖率', key: 'cov', width: 82, align: 'center' as const },
+  { title: '标注员', key: 'owner', width: 98, ellipsis: true },
+  { title: '审核方式 / 审核员', key: 'review', ellipsis: true },
+  { title: '通过时间', key: 'approved_at', width: 144, ellipsis: true },
+  { title: '操作', key: 'act', width: 90, align: 'center' as const },
 ]
 
 onMounted(async () => {

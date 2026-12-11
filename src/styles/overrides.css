@@ -178,21 +178,34 @@ body { font-family: var(--font-sans); }
   font-variant-numeric: tabular-nums;
 }
 .ant-table-wrapper .ant-table-content { overflow-x: auto; }
+.ant-table-wrapper .ant-table.ant-table-empty .ant-table-content,
+.ant-table-wrapper .ant-table.ant-table-empty .ant-table-container,
+.ant-table-wrapper .ant-table.ant-table-empty .ant-table-body {
+  overflow-x: hidden !important;
+}
+.ant-table-wrapper .ant-table.ant-table-empty table {
+  width: 100% !important;
+  min-width: 0 !important;
+}
 .ant-table-wrapper .ant-table-thead > tr > th,
 .ant-table-wrapper .ant-table-tbody > tr > td {
   vertical-align: middle;
   white-space: nowrap;
+}
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder > td {
+  white-space: normal !important;
+  border-bottom: 0 !important;
 }
 .ant-table-wrapper .ant-table-thead > tr > th {
   background: var(--th-bg) !important;
   color: var(--muted) !important;
   font-weight: 500;
   font-size: 12.5px;
-  padding: 13px 18px !important;
+  padding: 12px 14px !important;
   border-bottom: 1px solid var(--line) !important;
 }
 .ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-  padding: 14px 18px !important;
+  padding: 13px 14px !important;
   border-bottom: 1px solid var(--row-line) !important;
 }
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-measure-row > td {
@@ -203,7 +216,7 @@ body { font-family: var(--font-sans); }
 /* 右对齐数值列预留充足右侧呼吸间距，避免与右侧相邻列文字挤在一起 */
 .ant-table-wrapper .ant-table-thead > tr > th[style*="text-align: right"],
 .ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row) > td[style*="text-align: right"] {
-  padding-right: 28px !important;
+  padding-right: 22px !important;
 }
 .ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row):hover > td {
   background: var(--surface-2) !important;

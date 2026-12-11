@@ -35,15 +35,15 @@ const moduleOptions = [
 ]
 
 const auditCols = [
-  { title: '序号', key: 'seq', width: 64, align: 'center' as const },
-  { title: '操作时间', key: 'time', width: 165, ellipsis: true },
-  { title: '操作人', key: 'user', width: 105, ellipsis: true },
-  { title: '业务模块', key: 'moduleName', width: 110, ellipsis: true },
-  { title: '操作动作', key: 'action', width: 115, ellipsis: true },
-  { title: '目标对象', key: 'target', width: 145, ellipsis: true },
-  { title: '状态', key: 'status', width: 92, align: 'center' as const },
+  { title: '序号', key: 'seq', width: 56, align: 'center' as const },
+  { title: '操作时间', key: 'time', width: 152, ellipsis: true },
+  { title: '操作人', key: 'user', width: 96, ellipsis: true },
+  { title: '业务模块', key: 'moduleName', width: 100, ellipsis: true },
+  { title: '操作动作', key: 'action', width: 106, ellipsis: true },
+  { title: '目标对象', key: 'target', ellipsis: true },
+  { title: '状态', key: 'status', width: 86, align: 'center' as const },
   { title: '业务说明', key: 'summary', ellipsis: true },
-  { title: '操作', key: 'act', width: 84, align: 'center' as const },
+  { title: '操作', key: 'act', width: 78, align: 'center' as const },
 ]
 
 function buildQueryParams() {
@@ -185,16 +185,16 @@ const algLevelOptions = ref<ProcLogOption[]>([
 const algStageOptions = ref<ProcLogOption[]>([])
 
 const algCols = [
-  { title: '日志编号', key: 'code', width: 125, ellipsis: true },
-  { title: '处理对象 / 批次', key: 'target', width: 175, ellipsis: true },
-  { title: '记录时间', key: 'time', width: 160, ellipsis: true },
-  { title: '处理阶段', key: 'stage', width: 125, ellipsis: true },
-  { title: '处理节点', key: 'node', width: 140, ellipsis: true },
-  { title: '级别', key: 'level', width: 82, align: 'center' as const },
-  { title: '状态', key: 'state', width: 92, align: 'center' as const },
-  { title: '耗时', key: 'durationMs', width: 95 },
+  { title: '日志编号', key: 'code', width: 112, ellipsis: true },
+  { title: '处理对象 / 批次', key: 'target', ellipsis: true },
+  { title: '记录时间', key: 'time', width: 148, ellipsis: true },
+  { title: '处理阶段', key: 'stage', width: 112, ellipsis: true },
+  { title: '处理节点', key: 'node', ellipsis: true },
+  { title: '级别', key: 'level', width: 76, align: 'center' as const },
+  { title: '状态', key: 'state', width: 86, align: 'center' as const },
+  { title: '耗时', key: 'durationMs', width: 86 },
   { title: '执行输出', key: 'message', ellipsis: true },
-  { title: '操作', key: 'act', width: 80, align: 'center' as const },
+  { title: '操作', key: 'act', width: 74, align: 'center' as const },
 ]
 
 function fmtLogTime(raw?: string | null) {

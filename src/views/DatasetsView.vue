@@ -72,16 +72,16 @@ watch([q, stateFilter], () => {
 
 const columns = computed(() => {
   const cols: any[] = [
-    { title: '数据条目', key: 'file', width: 205, ellipsis: true },
-    { title: '导出状态', key: 'state', width: 126, align: 'center' as const },
-    { title: '标注', key: 'labeled', width: 90, align: 'center' as const },
-    { title: '帧数 / 片段', key: 'stats', width: 125 },
-    { title: '输出位置', key: 'output', width: 225, ellipsis: true },
-    { title: '完成时间', key: 'finished', width: 152 },
-    { title: '状态说明', key: 'remark' },
+    { title: '数据条目', key: 'file', ellipsis: true },
+    { title: '导出状态', key: 'state', width: 116, align: 'center' as const },
+    { title: '标注', key: 'labeled', width: 78, align: 'center' as const },
+    { title: '帧数 / 片段', key: 'stats', width: 112 },
+    { title: '输出位置', key: 'output', ellipsis: true },
+    { title: '完成时间', key: 'finished', width: 144, ellipsis: true },
+    { title: '状态说明', key: 'remark', ellipsis: true },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 88, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 82, align: 'center' as const })
   }
   return cols
 })
@@ -428,9 +428,9 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   padding: 8px 14px;
   border-radius: 6px;
-  background: rgba(255, 193, 92, 0.12);
-  border: 1px solid rgba(255, 193, 92, 0.36);
-  color: #FFD996;
+  background: var(--warn-soft);
+  border: 1px solid var(--line);
+  color: var(--warn);
   font-size: 12.5px;
 }
 

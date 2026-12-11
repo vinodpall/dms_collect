@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * 存储管理（StorageView）—— 面向双物理服务器架构设计：
- * - Server-01（主控业务与热数据节点）：承载平台前后端、PostgreSQL/Redis、采集上传暂存区 (/data/incoming) 与活跃原始数据 (/data/episodes)
- * - Server-02（算力处理与异机备份节点）：承载位姿解算/导出转换 Worker、发布数据集 (/data/datasets) 与主节点异机增量备份 (/backup/mirror, /backup/pg_dump)
- * - 已对接现有真实业务计数：/api/v1/health、episodesApi、importsApi、datasetsApi
- * - 预留后端磁盘探针与策略接口：
- *   1) GET  /api/v1/storage/nodes   -> 返回两台服务器的实时磁盘总容量/已用容量与最近一次跨机备份时间
- *   2) PUT  /api/v1/storage/policy  -> 保存异机备份周期与四类目录的生命周期清理阈值
- */
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -21,22 +12,18 @@ import { fmt, lsGet, lsSet } from '@/utils'
 interface MountDir {
   path: string
   role: string
-  desc: string
   used_gb?: number | null
   total_gb?: number | null
 }
-interface ServerNodeInfo {
-  key: 'server01' | 'server02'
-  name: string
-  badge: string
-  host: string
-  online: boolean | null
-  probeConnected: boolean
-  services: string[]
-  used_gb: number | null
-  total_gb: number | null
+
+interface ServerNodeRemote {
+  key?: 'server01' | 'server02'
+  online?: boolean
+  host?: string
+  used_gb?: number | null
+  total_gb?: number | null
   last_sync_at?: string | null
-  mounts: MountDir[]
+  mounts?: MountDir[]
 }
 
 interface StoragePolicy {
@@ -74,48 +61,29 @@ const session = useSession()
 const mayEdit = computed(() => session.can('storage'))
 const loading = ref(false)
 
-/* 真实已对接业务统计 */
-const healthInfo = ref<{ apiOk: boolean; db: string; redis: string }>({ apiOk: true, db: '正常', redis: '正常' })
+const healthInfo = ref<{ apiOk: boolean; db: string; redis: string }>({ apiOk: true, db: 'ok', redis: 'ok' })
 const episodesTotal = ref<number | null>(null)
 const canceledImports = ref<number>(0)
 const datasetCount = ref<number | null>(null)
 
-/* 双服务器节点状态（默认展示真实拓扑规划，若后端提供 /api/v1/storage/nodes 则自动填充实时磁盘容量） */
-const nodes = ref<ServerNodeInfo[]>([
-  {
-    key: 'server01',
-    name: 'Server-01 · 主控业务与热数据节点',
-    badge: '主节点 (Primary)',
-    host: '主业务服务器',
-    online: true,
-    probeConnected: false,
-    services: ['Web / FastAPI', 'PostgreSQL', 'Redis', '采集接入服务'],
-    used_gb: null,
-    total_gb: null,
-    mounts: [
-      { path: '/data/incoming', role: '上传与目录暂存区', desc: '接收工位落盘与浏览器上传原始目录，完成校验入库后按策略定期回收' },
-      { path: '/data/episodes', role: '活跃原始与标准数据区', desc: '存放近期入库的多路预览视频、对齐位姿及子任务标注切片' },
-      { path: '/var/lib/postgresql', role: '核心业务元数据', desc: '账号权限、设备标定、批次状态、标注切片与审计日志主库' },
-    ],
-  },
-  {
-    key: 'server02',
-    name: 'Server-02 · 算力解算与异机备份节点',
-    badge: '备节点 (Compute & Backup)',
-    host: '算力与归档服务器',
-    online: null,
-    probeConnected: false,
-    services: ['VIO 位姿解算 Worker', '数据集格式转换', 'Rsync 异机备份舱'],
-    used_gb: null,
-    total_gb: null,
-    last_sync_at: null,
-    mounts: [
-      { path: '/data/datasets', role: '发布级训练数据集区', desc: '存放审核通过后导出的 LeRobot / HDF5 训练标准集，供训练集群挂载读取' },
-      { path: '/backup/episodes_mirror', role: '原始数据异机镜像区', desc: '定时从 Server-01 单向增量同步已入库 Episode，防单机硬盘损坏或误删' },
-      { path: '/backup/pg_dump', role: '数据库跨机转储区', desc: '每日自动接收主库全量转储快照与 WAL 归档，支持时间点恢复' },
-    ],
-  },
-])
+const s1 = reactive({
+  online: true as boolean | null,
+  probeConnected: false,
+  host: '主控业务与热数据服务',
+  used_gb: null as number | null,
+  total_gb: null as number | null,
+  mounts: {} as Record<string, MountDir>,
+})
+
+const s2 = reactive({
+  online: null as boolean | null,
+  probeConnected: false,
+  host: '解算算力与异机备份服务',
+  used_gb: null as number | null,
+  total_gb: null as number | null,
+  last_sync_at: null as string | null,
+  mounts: {} as Record<string, MountDir>,
+})
 
 const savedPolicy = reactive<StoragePolicy>(loadCachedPolicy())
 const draft = reactive<StoragePolicy>({ ...savedPolicy })
@@ -135,6 +103,25 @@ const policyValid = computed(
     draft.warnWatermarkPct <= 95
 )
 
+function applyRemoteNode(target: typeof s1 | typeof s2, remote?: ServerNodeRemote) {
+  if (!remote) return
+  target.probeConnected = true
+  if (typeof remote.online === 'boolean') target.online = remote.online
+  if (remote.host) target.host = remote.host
+  if (remote.used_gb !== undefined) target.used_gb = remote.used_gb
+  if (remote.total_gb !== undefined) target.total_gb = remote.total_gb
+  if ('last_sync_at' in target && remote.last_sync_at !== undefined) {
+    target.last_sync_at = remote.last_sync_at ?? null
+  }
+  if (Array.isArray(remote.mounts)) {
+    const map: Record<string, MountDir> = {}
+    remote.mounts.forEach((m) => {
+      if (m?.path) map[m.path] = m
+    })
+    target.mounts = map
+  }
+}
+
 async function fetchStorageData() {
   loading.value = true
   const token = getToken()
@@ -151,7 +138,7 @@ async function fetchStorageData() {
           db: String(d?.db || d?.database || 'ok'),
           redis: String(d?.redis || 'ok'),
         }
-        nodes.value[0].online = true
+        s1.online = true
       })
       .catch(() => {}),
     episodesApi
@@ -172,17 +159,14 @@ async function fetchStorageData() {
         datasetCount.value = Array.isArray(opts) ? opts.length : 0
       })
       .catch(() => {}),
-    // 预留后端双机磁盘探针接口（若后端实现则覆盖实时磁盘容量）
     api
-      .get<{ nodes?: Partial<ServerNodeInfo>[]; policy?: Partial<StoragePolicy> }>('/storage/nodes')
+      .get<{ nodes?: ServerNodeRemote[]; policy?: Partial<StoragePolicy> }>('/storage/nodes')
       .then((res) => {
         if (Array.isArray(res?.nodes)) {
-          res.nodes.forEach((remote, idx) => {
-            const target = nodes.value.find((n) => n.key === remote.key) || nodes.value[idx]
-            if (target) {
-              Object.assign(target, remote, { probeConnected: true })
-            }
-          })
+          const n1 = res.nodes.find((n) => n.key === 'server01') || res.nodes[0]
+          const n2 = res.nodes.find((n) => n.key === 'server02') || res.nodes[1]
+          applyRemoteNode(s1, n1)
+          applyRemoteNode(s2, n2)
         }
         if (res?.policy) {
           Object.assign(savedPolicy, res.policy)
@@ -203,12 +187,11 @@ async function savePolicy() {
     await api.put('/storage/policy', { ...draft })
     Object.assign(savedPolicy, draft)
     lsSet(POLICY_CACHE_KEY, JSON.stringify(savedPolicy))
-    toast('双机备份与生命周期策略已保存生效')
+    toast('存储与备份策略已保存')
   } catch {
-    // 后端尚未实现 /storage/policy 时，保存在本地配置并明确提示
     Object.assign(savedPolicy, draft)
     lsSet(POLICY_CACHE_KEY, JSON.stringify(savedPolicy))
-    toast('策略已暂存（待后端对接 /api/v1/storage/policy 后自动下发至双机定时任务）')
+    toast('策略已暂存（待后端对接 /api/v1/storage/policy 后自动下发）')
   }
 }
 
@@ -217,7 +200,7 @@ function resetPolicy() {
 }
 
 function fmtCap(used?: number | null, total?: number | null): string {
-  if (used == null || total == null || total <= 0) return '待接入宿主机磁盘探针'
+  if (used == null || total == null || total <= 0) return '待接入磁盘探针'
   if (total >= 1024) return `${(used / 1024).toFixed(2)} / ${(total / 1024).toFixed(2)} TB`
   return `${used.toFixed(0)} / ${total.toFixed(0)} GB`
 }
@@ -227,6 +210,50 @@ function usedPct(used?: number | null, total?: number | null): number {
   return Math.min(100, Math.round((used / total) * 100))
 }
 
+function mountMeta(mounts: Record<string, MountDir>, path: string, fallback: string): string {
+  const m = mounts[path]
+  if (m && m.used_gb != null && m.total_gb != null && m.total_gb > 0) {
+    return fmtCap(m.used_gb, m.total_gb)
+  }
+  return fallback
+}
+
+const s1Rows = computed(() => [
+  {
+    path: '/data/incoming',
+    role: '导入与上传暂存区',
+    meta: mountMeta(s1.mounts, '/data/incoming', `${draft.stagingKeepDays} 天自动回收`),
+  },
+  {
+    path: '/data/episodes',
+    role: '活跃原始与切片数据',
+    meta: mountMeta(s1.mounts, '/data/episodes', episodesTotal.value !== null ? `${fmt(episodesTotal.value)} 条已入库` : '—'),
+  },
+  {
+    path: '/var/lib/postgresql',
+    role: '业务元数据主库',
+    meta: mountMeta(s1.mounts, '/var/lib/postgresql', `DB ${healthInfo.value.db === 'ok' ? '正常' : healthInfo.value.db} · Redis ${healthInfo.value.redis === 'ok' ? '正常' : healthInfo.value.redis}`),
+  },
+])
+
+const s2Rows = computed(() => [
+  {
+    path: '/data/datasets',
+    role: '发布训练数据集',
+    meta: mountMeta(s2.mounts, '/data/datasets', datasetCount.value !== null ? `${fmt(datasetCount.value)} 个数据集` : '—'),
+  },
+  {
+    path: '/backup/episodes_mirror',
+    role: '原始数据异机镜像',
+    meta: mountMeta(s2.mounts, '/backup/episodes_mirror', draft.autoSync ? `每日 ${draft.syncTime} 增量` : '自动同步已关'),
+  },
+  {
+    path: '/backup/pg_dump',
+    role: '数据库跨机转储快照',
+    meta: mountMeta(s2.mounts, '/backup/pg_dump', `保留 ${draft.dbBackupKeepDays} 天`),
+  },
+])
+
 onMounted(() => {
   fetchStorageData()
 })
@@ -235,294 +262,456 @@ onMounted(() => {
 <template>
   <PageHead title="存储管理">
     <a-button :loading="loading" @click="fetchStorageData">
-      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新状态
+      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
     </a-button>
   </PageHead>
 
-  <!-- 顶部双机存储与业务归档概览 -->
-  <div class="grid g4">
-    <div class="card kpi" style="cursor:default">
-      <span class="k">服务器拓扑架构</span>
-      <span class="v num">2<small>台节点</small></span>
-      <span class="d">
-        <span class="dot-s good" />主业务热存储 + 算力与异机备份双机协同
-      </span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">已入库原始条目</span>
-      <span class="v num">{{ episodesTotal !== null ? fmt(episodesTotal) : '—' }}<small>条</small></span>
-      <span class="d">主库 DB: {{ healthInfo.db }} · Redis: {{ healthInfo.redis }}</span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">导出训练数据集</span>
-      <span class="v num">{{ datasetCount !== null ? fmt(datasetCount) : '—' }}<small>个数据集</small></span>
-      <span class="d">独立归档并支持跨机镜像留存</span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">跨机备份与高水位阈值</span>
-      <span class="v num">{{ draft.warnWatermarkPct }}<small>% 预警</small></span>
-      <span class="d">
-        {{ draft.autoSync ? `每日 ${draft.syncTime} 自动跨机增量同步` : '自动跨机备份已暂停' }}
-      </span>
-    </div>
-  </div>
-
-  <!-- 双服务器节点面板（Server-01 & Server-02） -->
-  <div class="grid g2">
-    <div v-for="node in nodes" :key="node.key" class="card stg-node">
-      <div class="card-head stg-node-head">
-        <div>
-          <div class="row" style="gap:8px;flex-wrap:wrap">
-            <h2>{{ node.name }}</h2>
-            <span class="tag info">{{ node.badge }}</span>
-          </div>
-          <div class="stg-services">
-            <span v-for="svc in node.services" :key="svc" class="tag">{{ svc }}</span>
+  <!-- 第一行：双服务器节点与挂载卷状态 -->
+  <div class="stg-grid">
+    <!-- Server-01 -->
+    <section class="card stg-card">
+      <header class="stg-head">
+        <div class="stg-node-id">
+          <span class="stg-ico"><AppIcon name="drive" /></span>
+          <div>
+            <div class="stg-title-row">
+              <h2>Server-01</h2>
+              <span class="stg-role-tag">主节点</span>
+            </div>
+            <span class="stg-sub">{{ s1.host }}</span>
           </div>
         </div>
         <StatusBadge
-          :kind="node.online === true ? 'good' : node.online === false ? 'crit' : ''"
-          :text="node.online === true ? '服务在线' : node.online === false ? '节点离线' : '探针待接入'"
+          :kind="s1.online === true ? 'good' : s1.online === false ? 'crit' : ''"
+          :text="s1.online === true ? '在线' : s1.online === false ? '离线' : '待检测'"
         />
+      </header>
+
+      <div class="stg-meter-block">
+        <div class="stg-meter-top">
+          <span class="muted">磁盘使用</span>
+          <span class="mono" :class="{ muted: !s1.probeConnected }">
+            {{ fmtCap(s1.used_gb, s1.total_gb) }}
+            <template v-if="s1.probeConnected"> ({{ usedPct(s1.used_gb, s1.total_gb) }}%)</template>
+          </span>
+        </div>
+        <div class="stg-bar">
+          <i
+            class="stg-bar-fill"
+            :class="{ warn: usedPct(s1.used_gb, s1.total_gb) >= draft.warnWatermarkPct }"
+            :style="{ width: `${usedPct(s1.used_gb, s1.total_gb)}%` }"
+          />
+          <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
+        </div>
       </div>
 
-      <div class="card-body stg-node-body">
-        <!-- 节点总体磁盘水位 -->
-        <div class="stg-cap-box">
-          <div class="row between" style="margin-bottom:6px;font-size:12.5px">
-            <span class="muted">节点磁盘容量</span>
-            <span class="mono" :class="{ muted: !node.probeConnected }">{{ fmtCap(node.used_gb, node.total_gb) }}</span>
+      <div class="stg-vols">
+        <div v-for="r in s1Rows" :key="r.path" class="stg-vol-row">
+          <code class="stg-path">{{ r.path }}</code>
+          <span class="stg-vol-role">{{ r.role }}</span>
+          <span class="stg-vol-meta num">{{ r.meta }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Server-02 -->
+    <section class="card stg-card">
+      <header class="stg-head">
+        <div class="stg-node-id">
+          <span class="stg-ico"><AppIcon name="db" /></span>
+          <div>
+            <div class="stg-title-row">
+              <h2>Server-02</h2>
+              <span class="stg-role-tag">算力与备份</span>
+            </div>
+            <span class="stg-sub">{{ s2.host }}</span>
           </div>
-          <a-progress
-            :percent="usedPct(node.used_gb, node.total_gb)"
-            :show-info="node.probeConnected"
-            :stroke-color="usedPct(node.used_gb, node.total_gb) >= draft.warnWatermarkPct ? 'var(--warn-solid)' : undefined"
+        </div>
+        <StatusBadge
+          :kind="s2.online === true ? 'good' : s2.online === false ? 'crit' : ''"
+          :text="s2.online === true ? '在线' : s2.online === false ? '离线' : '探针待接入'"
+        />
+      </header>
+
+      <div class="stg-meter-block">
+        <div class="stg-meter-top">
+          <span class="muted">磁盘使用</span>
+          <span class="mono" :class="{ muted: !s2.probeConnected }">
+            {{ fmtCap(s2.used_gb, s2.total_gb) }}
+            <template v-if="s2.probeConnected"> ({{ usedPct(s2.used_gb, s2.total_gb) }}%)</template>
+          </span>
+        </div>
+        <div class="stg-bar">
+          <i
+            class="stg-bar-fill"
+            :class="{ warn: usedPct(s2.used_gb, s2.total_gb) >= draft.warnWatermarkPct }"
+            :style="{ width: `${usedPct(s2.used_gb, s2.total_gb)}%` }"
+          />
+          <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
+        </div>
+      </div>
+
+      <div class="stg-vols">
+        <div v-for="r in s2Rows" :key="r.path" class="stg-vol-row">
+          <code class="stg-path">{{ r.path }}</code>
+          <span class="stg-vol-role">{{ r.role }}</span>
+          <span class="stg-vol-meta num">{{ r.meta }}</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 第二行：异机备份策略 & 生命周期清理策略（左右紧凑对齐行） -->
+  <div class="stg-grid">
+    <section class="card stg-card">
+      <header class="stg-sec-head">
+        <div>
+          <h2>异机备份与容量预警</h2>
+          <span class="stg-sub">Server-01 新增入库数据与主库快照单向同步至 Server-02</span>
+        </div>
+        <span class="stg-flow-pill mono">S01 → S02</span>
+      </header>
+
+      <div class="stg-rows">
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>启用每日跨机增量备份</b>
+            <span>采用只增不删镜像策略，防止单机磁盘故障或误删</span>
+          </div>
+          <a-switch v-model:checked="draft.autoSync" :disabled="!mayEdit" />
+        </div>
+
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>自动同步执行时间</b>
+            <span>避开日间产线上传与标注高峰</span>
+          </div>
+          <a-select
+            v-model:value="draft.syncTime"
+            style="width: 124px"
+            :disabled="!mayEdit || !draft.autoSync"
+            :options="[
+              { value: '01:00', label: '每日 01:00' },
+              { value: '02:00', label: '每日 02:00' },
+              { value: '03:00', label: '每日 03:00' },
+              { value: '04:00', label: '每日 04:00' },
+            ]"
           />
         </div>
 
-        <!-- 目录职责与挂载划分 -->
-        <div class="stg-mounts">
-          <div v-for="m in node.mounts" :key="m.path" class="stg-mount-row">
-            <div class="row between" style="gap:8px">
-              <div class="row" style="gap:8px;min-width:0">
-                <code class="tok">{{ m.path }}</code>
-                <b style="font-size:13px">{{ m.role }}</b>
-              </div>
-              <span v-if="m.total_gb" class="mono muted" style="font-size:12px">{{ fmtCap(m.used_gb, m.total_gb) }}</span>
-            </div>
-            <p class="stg-mount-desc">{{ m.desc }}</p>
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>数据库异机快照保留</b>
+            <span>Server-02 跨机 PG 转储快照留存天数</span>
+          </div>
+          <div class="stg-ctrl-unit">
+            <a-input-number v-model:value="draft.dbBackupKeepDays" :min="7" :max="365" :disabled="!mayEdit" style="width: 88px" />
+            <span>天</span>
+          </div>
+        </div>
+
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>磁盘高水位预警阈值</b>
+            <span>超过阈值触发系统告警，达 95% 暂停新导入任务</span>
+          </div>
+          <div class="stg-ctrl-unit">
+            <a-input-number v-model:value="draft.warnWatermarkPct" :min="60" :max="95" :disabled="!mayEdit" style="width: 88px" />
+            <span>%</span>
           </div>
         </div>
       </div>
-    </div>
-  </div>
+    </section>
 
-  <!-- 双机数据流转与互备机制 + 数据生命周期回收策略 -->
-  <div class="grid g-main">
-    <div class="card">
-      <div class="card-head">
+    <section class="card stg-card">
+      <header class="stg-sec-head">
         <div>
-          <h2>双机互备与容灾流程</h2>
-          <span class="sub">无需复杂外部对象存储，依托两台物理服务器实现业务隔离与异机防丢</span>
+          <h2>生命周期与空间回收</h2>
+          <span class="stg-sub">按阶段自动清理临时目录与超期冷数据，保障主节点空间充裕</span>
         </div>
-        <StatusBadge :kind="draft.autoSync ? 'good' : 'warn'" :text="draft.autoSync ? '每日定时同步开启' : '自动同步关闭'" />
-      </div>
-      <div class="card-body stg-flow-list">
-        <div class="stg-flow-item">
-          <span class="stg-step-no">1</span>
-          <div class="grow">
-            <b>采集接入与热处理（Server-01 主节点）</b>
-            <p>工位录制的原始目录先落入 <code>/data/incoming</code>，经结构校验与操作员确认入库后归档至 <code>/data/episodes</code>，供标注员与审核员低延迟回放切片。</p>
+        <span class="stg-meta-pill num">放弃记录 {{ canceledImports }} 条</span>
+      </header>
+
+      <div class="stg-rows">
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>失败与已放弃导入缓存</b>
+            <span>自动清理超期的临时分片与未入库校验缓存</span>
           </div>
-        </div>
-        <div class="stg-flow-item">
-          <span class="stg-step-no">2</span>
-          <div class="grow">
-            <b>夜间异机单向增量镜像（Server-01 → Server-02）</b>
-            <p>每日 <b>{{ draft.syncTime }}</b> 自动将新增已入库 Episode 与导出的训练数据集增量同步至备机 <code>/backup/episodes_mirror</code>（采用只增不删策略，防止主节点误操作级联删除）。</p>
-          </div>
-        </div>
-        <div class="stg-flow-item">
-          <span class="stg-step-no">3</span>
-          <div class="grow">
-            <b>数据库跨机快照保留 {{ draft.dbBackupKeepDays }} 天（PG Dump + WAL）</b>
-            <p>主节点 PostgreSQL 标注切片、字典词条与用户权限数据每日定时转储并推送至 Server-02 <code>/backup/pg_dump</code>，单机故障时可快速拉起备机接管。</p>
+          <div class="stg-ctrl-unit">
+            <a-input-number v-model:value="draft.tempCleanupDays" :min="1" :max="90" :disabled="!mayEdit" style="width: 88px" />
+            <span>天</span>
           </div>
         </div>
 
-        <div class="stg-sync-cfg">
-          <div class="row between">
-            <div>
-              <b>启用每日跨机自动增量备份</b>
-              <div class="muted" style="font-size:12px">建议安排在夜间非采集时段执行，避免抢占局域网上传带宽</div>
-            </div>
-            <a-switch v-model:checked="draft.autoSync" :disabled="!mayEdit" />
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>上传暂存区回收（/data/incoming）</b>
+            <span>确认入库且完成备机镜像后，超期回收源暂存目录</span>
           </div>
-          <div class="form-row-2" style="margin-top:14px">
-            <a-form-item label="每日自动同步时间" style="margin-bottom:0 !important">
-              <a-select
-                v-model:value="draft.syncTime"
-                :disabled="!mayEdit || !draft.autoSync"
-                :options="[
-                  { value: '01:00', label: '每日 01:00（凌晨）' },
-                  { value: '02:00', label: '每日 02:00（推荐）' },
-                  { value: '03:00', label: '每日 03:00（凌晨）' },
-                  { value: '04:00', label: '每日 04:00（凌晨）' },
-                ]"
-              />
-            </a-form-item>
-            <a-form-item label="数据库异机快照保留（天）" style="margin-bottom:0 !important">
-              <a-input-number v-model:value="draft.dbBackupKeepDays" :min="7" :max="365" :disabled="!mayEdit" style="width:100%" />
-            </a-form-item>
+          <div class="stg-ctrl-unit">
+            <a-input-number v-model:value="draft.stagingKeepDays" :min="3" :max="180" :disabled="!mayEdit" style="width: 88px" />
+            <span>天</span>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2>数据生命周期与空间回收</h2>
-          <span class="sub">针对高频占盘目录按阶段自动清理，保障主节点高速盘长期充裕</span>
+        <div class="stg-set-row">
+          <div class="stg-set-info">
+            <b>主节点历史冷数据卸载</b>
+            <span>已导出训练集且已在 Server-02 留档的超期原始包</span>
+          </div>
+          <div class="stg-ctrl-unit">
+            <a-input-number v-model:value="draft.primaryOffloadDays" :min="14" :max="730" :disabled="!mayEdit" style="width: 88px" />
+            <span>天</span>
+          </div>
         </div>
-      </div>
-      <div class="card-body">
-        <a-form layout="vertical">
-          <a-form-item
-            label="失败 / 已放弃导入缓存清理（天）"
-            :extra="`自动清理超过阈值的临时分片与失败预览（当前有 ${canceledImports} 条已放弃导入记录）`"
-          >
-            <a-input-number v-model:value="draft.tempCleanupDays" :min="1" :max="90" :disabled="!mayEdit" style="width:100%" />
-          </a-form-item>
 
-          <a-form-item
-            label="上传暂存区 (/data/incoming) 保留（天）"
-            extra="确认入库且完成备机镜像后，超过该天数自动回收源上传暂存目录"
-          >
-            <a-input-number v-model:value="draft.stagingKeepDays" :min="3" :max="180" :disabled="!mayEdit" style="width:100%" />
-          </a-form-item>
-
-          <a-form-item
-            label="主节点历史原始包卸载阈值（天）"
-            extra="已导出训练集且已在 Server-02 留存副本的历史原始大包，超期可从 Server-01 释放空间"
-          >
-            <a-input-number v-model:value="draft.primaryOffloadDays" :min="14" :max="730" :disabled="!mayEdit" style="width:100%" />
-          </a-form-item>
-
-          <a-form-item
-            label="磁盘高水位告警阈值（%）"
-            extra="任一服务器分区超过该使用率时触发系统通知，达 95% 时暂停新导入任务"
-            style="margin-bottom:0 !important"
-          >
-            <a-input-number v-model:value="draft.warnWatermarkPct" :min="60" :max="95" :disabled="!mayEdit" style="width:100%" />
-          </a-form-item>
-        </a-form>
-
-        <div v-if="!mayEdit" class="callout info" style="margin-top:14px">
+        <div v-if="!mayEdit" class="stg-readonly-tip">
           <AppIcon name="lock" size="sm" />
-          <span>当前角色仅可查看存储拓扑，如需调整备份与清理策略请联系管理员。</span>
+          <span>当前角色仅可查看，调整策略请联系系统管理员</span>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 
-  <SaveBar v-if="dirty && mayEdit" msg="有未保存的双机备份与生命周期策略修改" @save="savePolicy" @reset="resetPolicy" />
+  <SaveBar v-if="dirty && mayEdit" msg="有未保存的存储备份与回收策略" @save="savePolicy" @reset="resetPolicy" />
 </template>
 
 <style scoped>
-.stg-node {
+.stg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stg-card {
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
+  gap: 18px;
 }
-.stg-node-head {
+
+.stg-head,
+.stg-sec-head {
+  display: flex;
   align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
-.stg-services {
+
+.stg-node-id {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
-.stg-node-body {
+
+.stg-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.stg-title-row {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.stg-cap-box {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-}
-.stg-mounts {
-  display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
 }
-.stg-mount-row {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--row-line);
+
+.stg-head h2,
+.stg-sec-head h2 {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--title);
+  line-height: 1.3;
 }
-.stg-mount-desc {
-  margin-top: 6px;
+
+.stg-role-tag {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--muted);
+}
+
+.stg-sub {
+  display: block;
+  margin-top: 3px;
   font-size: 12.5px;
   color: var(--muted);
-  line-height: 1.45;
 }
-.stg-flow-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.stg-flow-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+
+/* 简洁容量进度条（带高水位刻度线） */
+.stg-meter-block {
   padding: 12px 14px;
   border-radius: 8px;
   background: var(--surface-2);
-  border: 1px solid var(--row-line);
 }
-.stg-flow-item b {
-  font-size: 13.5px;
-  color: var(--title);
+
+.stg-meter-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  margin-bottom: 8px;
 }
-.stg-flow-item p {
-  margin-top: 4px;
+
+.stg-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: visible;
+}
+
+.stg-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.stg-bar-fill.warn {
+  background: var(--warn-solid);
+}
+
+.stg-bar-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--warn-solid);
+  opacity: 0.7;
+}
+
+/* 扁平化目录行（无嵌套边框盒子） */
+.stg-vols {
+  display: flex;
+  flex-direction: column;
+}
+
+.stg-vol-row {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 13px;
+}
+
+.stg-vol-row:first-child {
+  border-top: 1px solid var(--row-line);
+}
+
+.stg-vol-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.stg-path {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--accent-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stg-vol-role {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stg-vol-meta {
   font-size: 12.5px;
   color: var(--muted);
-  line-height: 1.55;
+  white-space: nowrap;
 }
-.stg-flow-item code {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-.stg-step-no {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  color: var(--accent-text);
-  font: 600 12px var(--font-mono);
+
+/* 策略设置水平行 */
+.stg-flow-pill,
+.stg-meta-pill {
   flex: none;
-  margin-top: 1px;
-}
-.stg-sync-cfg {
-  padding: 14px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
   background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.stg-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.stg-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--row-line);
+}
+
+.stg-set-row:last-child {
+  padding-bottom: 0;
+}
+
+.stg-set-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stg-set-info b {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.stg-set-info span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stg-ctrl-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.stg-readonly-tip {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 1080px) {
+  .stg-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

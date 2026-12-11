@@ -49,23 +49,23 @@ const rows = computed(() =>
 )
 
 const itemCols = [
-  { title: '编码', key: 'code', width: 125, ellipsis: true },
-  { title: '名称', key: 'name', width: 140, ellipsis: true },
-  { title: '分级', key: 'level', width: 110, align: 'center' as const },
-  { title: '场景', key: 'scen', width: 115, ellipsis: true },
+  { title: '编码', key: 'code', width: 112, ellipsis: true },
+  { title: '名称', key: 'name', width: 128, ellipsis: true },
+  { title: '分级', key: 'level', width: 98, align: 'center' as const },
+  { title: '场景', key: 'scen', width: 104, ellipsis: true },
   { title: '定义与边界说明', key: 'desc', ellipsis: true },
-  { title: '别名', key: 'aliases', width: 150, ellipsis: true },
-  { title: '引用', key: 'usage', width: 84, align: 'center' as const },
-  { title: '启用', key: 'status', width: 84, align: 'center' as const },
-  { title: '操作', key: 'act', width: 115, align: 'center' as const },
+  { title: '别名', key: 'aliases', ellipsis: true },
+  { title: '引用', key: 'usage', width: 74, align: 'center' as const },
+  { title: '启用', key: 'status', width: 74, align: 'center' as const },
+  { title: '操作', key: 'act', width: 106, align: 'center' as const },
 ]
 
 const logCols = [
-  { title: '时间', key: 't', width: 160, ellipsis: true },
-  { title: '版本', key: 'ver', width: 92, align: 'center' as const },
-  { title: '操作人', key: 'by', width: 105, ellipsis: true },
-  { title: '操作', key: 'op', width: 84, align: 'center' as const },
-  { title: '词条', key: 'target', width: 145, ellipsis: true },
+  { title: '时间', key: 't', width: 152, ellipsis: true },
+  { title: '版本', key: 'ver', width: 88, align: 'center' as const },
+  { title: '操作人', key: 'by', width: 98, ellipsis: true },
+  { title: '操作', key: 'op', width: 80, align: 'center' as const },
+  { title: '词条', key: 'target', ellipsis: true },
   { title: '内容', key: 'summary', ellipsis: true },
 ]
 

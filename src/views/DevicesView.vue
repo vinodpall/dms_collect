@@ -72,18 +72,18 @@ watch(
 )
 
 const columns = computed(() => [
-  { title: '序号', key: 'seq', width: 64, align: 'center' as const },
-  { title: '设备编号', key: 'code', width: 115, ellipsis: true },
-  { title: '设备名称', key: 'name', width: 165, ellipsis: true },
-  { title: '类型', dataIndex: 'type', key: 'type', width: 100, ellipsis: true },
-  { title: '型号', key: 'model', width: 120, ellipsis: true },
-  { title: '所属工位', dataIndex: 'station', key: 'station', width: 120, ellipsis: true },
-  { title: '位置', key: 'loc', width: 110, ellipsis: true },
-  { title: '状态', key: 'st', width: 88, align: 'center' as const },
-  { title: '标定', key: 'calib', width: 120, align: 'center' as const },
-  { title: '当前占用', key: 'occ', width: 115, ellipsis: true },
-  { title: '固件', key: 'fw', width: 95, ellipsis: true },
-  { title: '操作', key: 'act', width: 120, align: 'center' as const },
+  { title: '序号', key: 'seq', width: 56, align: 'center' as const },
+  { title: '设备编号', key: 'code', width: 96, ellipsis: true },
+  { title: '设备名称', key: 'name', ellipsis: true },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 86, ellipsis: true },
+  { title: '型号', key: 'model', ellipsis: true },
+  { title: '所属工位', dataIndex: 'station', key: 'station', ellipsis: true },
+  { title: '位置', key: 'loc', width: 92, ellipsis: true },
+  { title: '状态', key: 'st', width: 80, align: 'center' as const },
+  { title: '标定', key: 'calib', width: 106, align: 'center' as const },
+  { title: '当前占用', key: 'occ', width: 86, ellipsis: true },
+  { title: '固件', key: 'fw', width: 78, ellipsis: true },
+  { title: '操作', key: 'act', width: 108, align: 'center' as const },
 ])
 
 function onTableChange(p: { current?: number }) {
@@ -341,7 +341,7 @@ async function saveStation() {
         :columns="columns"
         :data-source="rows"
         :loading="store.loading"
-        :scroll="{ x: 1290 }"
+        :scroll="rows.length ? { x: 'max-content' } : undefined"
         :pagination="{ current: st.page, pageSize: devicePageSize, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 台设备` }"
         @change="onTableChange as never"
       >
