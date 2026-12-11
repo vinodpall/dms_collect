@@ -122,13 +122,13 @@ const epTotal = ref(0)
 
 const EP_SOURCE_LABELS: Record<string, string> = {
   vr: 'VR 遥操作',
-  umi: '本地目录导入',
+  umi: 'UMI 手持',
   video: '历史视频',
   lerobot: 'LeRobot 导入',
 }
 const EP_SRC_OPTS = [
   { value: 'all', label: '全部来源' },
-  { value: 'umi', label: '目录导入' },
+  { value: 'umi', label: 'UMI 手持' },
   { value: 'vr', label: 'VR 遥操作' },
   { value: 'lerobot', label: 'LeRobot 导入' },
 ]
@@ -393,7 +393,6 @@ onMounted(() => {
       <a-select v-model:value="epQuery.verdict" style="width:130px" aria-label="校验结论" :options="EP_VERDICT_OPTS" />
       <a-select v-model:value="epQuery.hasPreview" style="width:130px" aria-label="预览状态" :options="EP_PREVIEW_OPTS" />
       <a-input v-model:value="epQuery.keyword" class="grow" allow-clear placeholder="搜索文件名关键词" aria-label="搜索采集历史"><template #prefix><AppIcon name="search" /></template></a-input>
-      <a-button :loading="epLoading" @click="fetchEpisodes"><AppIcon name="refresh" size="sm" />刷新</a-button>
     </div>
     <a-table
       size="middle"

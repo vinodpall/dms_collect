@@ -260,11 +260,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <PageHead title="存储管理">
-    <a-button :loading="loading" @click="fetchStorageData">
-      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
-    </a-button>
-  </PageHead>
+  <PageHead title="存储管理" />
 
   <!-- 第一行：双服务器节点与挂载卷状态 -->
   <div class="stg-grid">

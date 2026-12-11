@@ -182,9 +182,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
       <AppIcon :name="autoRefresh ? 'pause' : 'play'" size="sm" />
       <span>{{ autoRefresh ? '自动巡检中' : '已暂停巡检' }}</span>
     </a-button>
-    <a-button :loading="loading" @click="refreshMonitor(false)">
-      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
-    </a-button>
   </PageHead>
 
   <!-- 顶部硬件链路状态概览 -->

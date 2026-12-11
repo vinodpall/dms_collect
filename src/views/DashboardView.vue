@@ -5,7 +5,7 @@
  * - 预留后端聚合扩展接口（可选）：GET /api/v1/dashboard/overview?range=today|7d|30d
  *   返回 { total_bytes?: number, today_episodes?: number, storage_used_pct?: number, scene_counts?: Record<number, number> } 即可自动增强展示
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -13,44 +13,25 @@ import PageHead from '@/components/PageHead.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import BatchStateBadge from '@/components/pipeline/BatchStateBadge.vue'
 import BatchTrack from '@/components/pipeline/BatchTrack.vue'
-import { api, datasetsApi, episodesApi, importsApi, type EpisodeListItem } from '@/api'
+import { api, episodesApi, importsApi, type EpisodeListItem } from '@/api'
 import { STAGES, type PageKey } from '@/constants'
-import { useAnnotate } from '@/stores/annotate'
 import { useDevices } from '@/stores/devices'
 import { useDict } from '@/stores/dict'
 import { usePipeline, type Batch } from '@/stores/pipeline'
 import { useReview } from '@/stores/review'
 import { useSession } from '@/stores/session'
-import { fmt, lsGet, lsSet } from '@/utils'
-
-type RangeKey = 'today' | '7d' | '30d'
+import { fmt } from '@/utils'
 
 const router = useRouter()
 const session = useSession()
 const pipeline = usePipeline()
-const annotate = useAnnotate()
 const review = useReview()
 const devices = useDevices()
 const dict = useDict()
 
-const RANGES: [RangeKey, string][] = [
-  ['today', '今日'],
-  ['7d', '近 7 天'],
-  ['30d', '近 30 天'],
-]
-const savedRange = lsGet('dms-range')
-const range = ref<RangeKey>(savedRange === '7d' || savedRange === '30d' || savedRange === 'today' ? savedRange : '7d')
-function setRange(r: RangeKey) {
-  range.value = r
-  lsSet('dms-range', r)
-}
-
-const loading = ref(false)
-const episodesTotal = ref<number | null>(null)
 const sampleEpisodes = ref<EpisodeListItem[]>([])
 const pendingImportCount = ref(0)
-const datasetCount = ref<number | null>(null)
-const extOverview = ref<{ total_bytes?: number; today_episodes?: number; scene_counts?: Record<string, number> } | null>(null)
+const extOverview = ref<{ scene_counts?: Record<string, number> } | null>(null)
 
 function go(p: PageKey) {
   if (session.allowed(p)) router.push({ name: p })
@@ -65,13 +46,11 @@ function fmtBytes(bytes: number | null | undefined): string {
 }
 
 async function loadDashboard() {
-  loading.value = true
   const jobs: Promise<unknown>[] = []
 
-  // 可选聚合接口探针（后端未实现时静默降级至现有各模块真实接口）
   jobs.push(
     api
-      .get<any>('/dashboard/overview', { range: range.value })
+      .get<any>('/dashboard/overview')
       .then((res) => {
         if (res && typeof res === 'object') extOverview.value = res
       })
@@ -89,7 +68,6 @@ async function loadDashboard() {
         .list({ page: 1, size: 50 })
         .then((res) => {
           sampleEpisodes.value = Array.isArray(res?.items) ? res.items : []
-          episodesTotal.value = res?.total ?? sampleEpisodes.value.length
         })
         .catch(() => {})
     )
@@ -102,21 +80,8 @@ async function loadDashboard() {
         .catch(() => {})
     )
   }
-  if (session.allowed('datasets')) {
-    jobs.push(
-      datasetsApi
-        .getOptions()
-        .then((opts) => {
-          datasetCount.value = Array.isArray(opts) ? opts.length : 0
-        })
-        .catch(() => {})
-    )
-  }
   if (session.allowed('pipeline')) {
     jobs.push(pipeline.refreshAll(undefined, true).catch(() => {}))
-  }
-  if (session.allowed('annotate')) {
-    jobs.push(annotate.fetchSummary().catch(() => {}))
   }
   if (session.allowed('review')) {
     jobs.push(review.fetchSummary().catch(() => {}))
@@ -126,46 +91,20 @@ async function loadDashboard() {
   }
 
   await Promise.allSettled(jobs)
-  loading.value = false
 }
-
-watch(range, () => {
-  loadDashboard()
-})
 
 onMounted(() => {
   loadDashboard()
 })
 
-/* 核心真实指标 */
-const annPending = computed(() => {
-  const s = annotate.summary
-  if (!s) return null
-  return (s.pool ?? 0) + (s.mine_pending ?? 0)
-})
 const revPending = computed(() => {
   const s = review.summary
   if (!s) return null
   return (s.pool ?? 0) + (s.mine ?? 0)
 })
-const totalTodo = computed(() => {
-  if (annPending.value === null && revPending.value === null) return null
-  return (annPending.value ?? 0) + (revPending.value ?? 0)
-})
-
-const batchTotal = computed(() => pipeline.overview?.batches?.total ?? pipeline.batches.length)
-const runningBatches = computed(() => pipeline.overview?.batches?.running ?? pipeline.batches.filter((b) => b.state === 'running').length)
 const failedBatches = computed(() => pipeline.failedCount())
-
-const stationOnline = computed(() => devices.stations.filter((s) => s.is_online).length)
-const deviceOnline = computed(() => devices.list.filter((d) => d.st === 'online').length)
 const deviceFault = computed(() => devices.list.filter((d) => d.st === 'fault').length)
 const deviceUncal = computed(() => devices.list.filter((d) => d.st === 'online' && !d.calib).length)
-
-const sampledBytes = computed(() => {
-  if (extOverview.value?.total_bytes) return extOverview.value.total_bytes
-  return sampleEpisodes.value.reduce((acc, e) => acc + (e.size_bytes || 0), 0)
-})
 
 /* 场景入库分布（基于真实场景字典 + 批次/采集记录聚合） */
 const sceneDist = computed(() => {
@@ -274,67 +213,9 @@ const batchCols = [
 </script>
 
 <template>
-  <PageHead title="数据看板">
-    <div class="seg" role="group" aria-label="统计范围">
-      <button v-for="[k, l] in RANGES" :key="k" type="button" :aria-pressed="range === k" @click="setRange(k)">{{ l }}</button>
-    </div>
-    <a-button :loading="loading" @click="loadDashboard">
-      <AppIcon v-if="!loading" name="refresh" size="sm" />刷新
-    </a-button>
-  </PageHead>
+  <PageHead title="数据看板" />
 
-  <!-- 第一排：4 张真实全链路核心指标卡片 -->
-  <div class="grid g4">
-    <button type="button" class="card kpi" :disabled="!session.allowed('tasks')" @click="go('tasks')">
-      <span class="k"><span>已入库数据</span><AppIcon name="right" size="sm" /></span>
-      <span class="v num">{{ episodesTotal !== null ? fmt(episodesTotal) : '—' }}<small>条</small></span>
-      <span class="d">
-        <template v-if="pendingImportCount > 0">
-          <span class="dot-s warn" />另有 {{ pendingImportCount }} 批导入待确认入库
-        </template>
-        <template v-else-if="sampledBytes > 0">
-          近期抽样体量 {{ fmtBytes(sampledBytes) }}<template v-if="datasetCount !== null"> · {{ datasetCount }} 个数据集</template>
-        </template>
-        <template v-else>采集与目录预处理已归档条目</template>
-      </span>
-    </button>
-
-    <button type="button" class="card kpi" :disabled="!session.allowed('annotate')" @click="go('annotate')">
-      <span class="k"><span>标注与质检待办</span><AppIcon name="right" size="sm" /></span>
-      <span class="v num">{{ totalTodo !== null ? fmt(totalTodo) : '—' }}<small>条</small></span>
-      <span class="d">
-        待标注 {{ annPending ?? 0 }} 条 · 待审核 {{ revPending ?? 0 }} 条
-      </span>
-    </button>
-
-    <button type="button" class="card kpi" :disabled="!session.allowed('pipeline')" @click="go('pipeline')">
-      <span class="k"><span>流水线批次</span><AppIcon name="right" size="sm" /></span>
-      <span class="v num">{{ fmt(batchTotal) }}<small>批</small></span>
-      <span class="d">
-        <template v-if="failedBatches > 0">
-          <span class="dot-s crit" /><span style="color:var(--crit)">{{ failedBatches }} 批异常</span> · {{ runningBatches }} 批运行中
-        </template>
-        <template v-else>
-          <span class="dot-s good" />{{ runningBatches }} 批运行中 · 流转正常
-        </template>
-      </span>
-    </button>
-
-    <button type="button" class="card kpi" :disabled="!session.allowed('devices')" @click="go('devices')">
-      <span class="k"><span>工位与设备</span><AppIcon name="right" size="sm" /></span>
-      <span class="v num">{{ deviceOnline }}<small>/ {{ devices.list.length }} 台在线</small></span>
-      <span class="d">
-        <template v-if="deviceFault > 0">
-          <span class="dot-s crit" /><span style="color:var(--crit)">{{ deviceFault }} 台故障</span> · 在线工位 {{ stationOnline }}/{{ devices.stations.length }}
-        </template>
-        <template v-else>
-          在线工位 {{ stationOnline }} / {{ devices.stations.length }} · 无故障设备
-        </template>
-      </span>
-    </button>
-  </div>
-
-  <!-- 第二排：6 阶段数据处理管线 -->
+  <!-- 第一排：6 阶段数据处理管线 -->
   <div v-if="session.allowed('pipeline')" class="card">
     <div class="card-head">
       <div><h2>数据处理管线</h2></div>

@@ -43,7 +43,7 @@ export type HistState = 'stored' | 'warn' | 'failed' | 'retry'
 export interface HistRow { file: string; source: HistSource; task: string; dataset: string; scen: ScenKey; dur: number; size: number; state: HistState; at: string }
 export const HIST_SRC: Record<string, string> = {
   vr: 'VR 遥操作',
-  umi: '本地目录导入',
+  umi: 'UMI 手持',
   teleop: '主从机械臂',
   mocap: '多目动捕示教',
   lerobot: 'LeRobot 导入',
