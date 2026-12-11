@@ -28,20 +28,26 @@
 .pp-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   cursor: pointer;
   flex: none;
 }
-.pp-brand svg { width: 30px; height: 30px; }
+.pp-brand svg {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
 .pp-brand b {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-family: var(--font-brand);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
   color: var(--title);
 }
 .pp-sep {
   width: 1px;
-  height: 18px;
+  height: 20px;
   background: var(--line);
   flex: none;
 }
