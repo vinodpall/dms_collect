@@ -255,7 +255,11 @@ body { font-family: var(--font-sans); }
 .cell-inline-tags .tag,
 .cell-inline-tags .alias { flex: none; }
 .act-links { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
-.act-links .ant-btn-link { padding: 0 4px; height: auto; }
+.act-links .ant-btn-link,
+.ant-table-wrapper .ant-table-tbody > tr > td .ant-btn-link {
+  padding-inline: 4px;
+  height: auto;
+}
 .ant-table-wrapper .ant-table-tbody > tr.row-click { cursor: pointer; }
 .ant-table-wrapper .ant-table-tbody > tr.row-off > td { opacity: 0.55; }
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td { background: var(--accent-soft) !important; }

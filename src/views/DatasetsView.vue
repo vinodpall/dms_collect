@@ -74,14 +74,14 @@ const columns = computed(() => {
   const cols: any[] = [
     { title: '数据条目', key: 'file', ellipsis: true },
     { title: '导出状态', key: 'state', width: 116, align: 'center' as const },
-    { title: '标注', key: 'labeled', width: 78, align: 'center' as const },
-    { title: '帧数 / 片段', key: 'stats', width: 112 },
+    { title: '标注', key: 'labeled', width: 96, align: 'center' as const },
+    { title: '帧数 / 片段', key: 'stats', width: 120 },
     { title: '输出位置', key: 'output', ellipsis: true },
-    { title: '完成时间', key: 'finished', width: 144, ellipsis: true },
+    { title: '完成时间', key: 'finished', width: 164 },
     { title: '状态说明', key: 'remark', ellipsis: true },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 82, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 96, align: 'center' as const })
   }
   return cols
 })

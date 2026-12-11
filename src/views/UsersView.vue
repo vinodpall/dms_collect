@@ -239,7 +239,6 @@ const columns = [
       :columns="columns"
       :data-source="access.users"
       :loading="access.loadingUsers"
-      :scroll="access.users.length ? { x: 'max-content' } : undefined"
       :pagination="{
         current: st.page,
         pageSize: 10,

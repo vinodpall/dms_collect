@@ -341,7 +341,6 @@ async function saveStation() {
         :columns="columns"
         :data-source="rows"
         :loading="store.loading"
-        :scroll="rows.length ? { x: 'max-content' } : undefined"
         :pagination="{ current: st.page, pageSize: devicePageSize, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 台设备` }"
         @change="onTableChange as never"
       >
