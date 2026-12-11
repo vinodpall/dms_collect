@@ -288,7 +288,6 @@ watch(
         <BrandMark />
         <b>数采管理平台</b>
       </div>
-      <i class="pp-sep" />
       <nav class="pp-crumb" aria-label="当前位置">
         <template v-if="currentGroup">
           <span>{{ currentGroup }}</span>
