@@ -4,14 +4,21 @@ import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { datasetsApi, type DatasetOptionOut, type ExportItemOut, type ExportStatusOut } from '@/api'
+import { datasetsApi, type DatasetOptionOut, type ExportFormat, type ExportFormatOut, type ExportItemOut, type ExportStatusOut } from '@/api'
 import { toast } from '@/composables/toast'
 import { copyToClipboard } from '@/utils'
 import type { BadgeKind } from '@/constants'
 
+const DEFAULT_FORMATS: ExportFormatOut[] = [
+  { value: 'lerobot', label: 'LeRobot v3.0 (ACT)', enabled: true },
+  { value: 'hdf5', label: 'robomimic HDF5 (DP)', enabled: true },
+  { value: 'mcap', label: 'ROS 2 MCAP', enabled: true },
+]
+
 const options = ref<DatasetOptionOut[]>([])
 const optionsLoading = ref(false)
 const activeId = ref<number | undefined>(undefined)
+const activeFormat = ref<ExportFormat>('lerobot')
 
 const exportStatus = ref<ExportStatusOut | null>(null)
 const listLoading = ref(false)
@@ -19,11 +26,27 @@ const submitting = ref(false)
 const submittingRowId = ref<number | null>(null)
 
 const q = ref('')
-const stateFilter = ref<'all' | 'none' | 'active' | 'ok' | 'failed'>('all')
+const stateFilter = ref<'all' | 'none' | 'active' | 'ok' | 'unlabeled' | 'failed'>('all')
 const page = ref(1)
 const selectedRowKeys = ref<number[]>([])
 
 const activeDataset = computed(() => options.value.find((d) => d.id === activeId.value) || null)
+const formatList = computed<ExportFormatOut[]>(() =>
+  exportStatus.value?.formats?.length ? exportStatus.value.formats : DEFAULT_FORMATS
+)
+const formatOpts = computed(() =>
+  formatList.value.map((f) => ({
+    value: f.value,
+    label: f.enabled ? f.label : `${f.label}（未开启）`,
+    disabled: !f.enabled,
+  }))
+)
+const activeFormatLabel = computed(
+  () =>
+    exportStatus.value?.format_label ||
+    formatList.value.find((f) => f.value === activeFormat.value)?.label ||
+    String(activeFormat.value).toUpperCase()
+)
 const exportEnabled = computed(() => exportStatus.value?.enabled !== false)
 const allItems = computed(() => exportStatus.value?.items || [])
 const exportableItems = computed(() => allItems.value.filter((it) => it.exportable))
@@ -36,8 +59,10 @@ const datasetOpts = computed(() =>
 )
 
 const pageDesc = computed(() => {
-  if (!exportStatus.value) return '查看可入集数据条目并一键转换导出训练数据集'
-  const parts = [`共 ${exportStatus.value.total} 条可入集，已导出 ${exportStatus.value.exported} 条`]
+  if (!exportStatus.value) return '查看可入集数据条目并按格式一键转换导出训练数据集'
+  const parts = [
+    `${activeFormatLabel.value}：共 ${exportStatus.value.total} 条可入集，已导出 ${exportStatus.value.exported} 条`,
+  ]
   if (exportStatus.value.active > 0) parts.push(`导出中 ${exportStatus.value.active} 条`)
   if (exportStatus.value.output_root) parts.push(`输出目录：${exportStatus.value.output_root}`)
   return parts.join(' · ')
@@ -49,6 +74,7 @@ const filteredRows = computed(() => {
     if (stateFilter.value === 'none' && it.state !== 'none') return false
     if (stateFilter.value === 'active' && it.state !== 'queued' && it.state !== 'running') return false
     if (stateFilter.value === 'ok' && it.state !== 'ok') return false
+    if (stateFilter.value === 'unlabeled' && it.state !== 'unlabeled') return false
     if (stateFilter.value === 'failed' && it.state !== 'failed' && it.state !== 'timeout') return false
     if (!kw) return true
     const hay = [
@@ -75,7 +101,7 @@ const columns = computed(() => {
     { title: '数据条目', key: 'file', ellipsis: true },
     { title: '导出状态', key: 'state', width: 116, align: 'center' as const },
     { title: '标注', key: 'labeled', width: 96, align: 'center' as const },
-    { title: '帧数 / 片段', key: 'stats', width: 120 },
+    { title: '帧数 / 规格', key: 'stats', width: 136 },
     { title: '输出位置', key: 'output', ellipsis: true },
     { title: '完成时间', key: 'finished', width: 164 },
     { title: '状态说明', key: 'remark', ellipsis: true },
@@ -102,8 +128,17 @@ const rowSelection = computed(() => {
 function stateKind(state: string): BadgeKind {
   if (state === 'ok') return 'good'
   if (state === 'running' || state === 'queued') return 'info'
+  if (state === 'unlabeled') return 'warn'
   if (state === 'failed' || state === 'timeout') return 'crit'
   return ''
+}
+
+function fmtBytes(bytes?: number | null): string {
+  if (bytes == null || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 function fmtTime(raw?: string | null) {
@@ -182,9 +217,10 @@ async function loadExports(silent = false) {
   pollingInFlight = true
   if (!silent) listLoading.value = true
   const targetId = activeId.value
+  const targetFormat = activeFormat.value
   try {
-    const res = await datasetsApi.getExports(targetId)
-    if (activeId.value !== targetId) return
+    const res = await datasetsApi.getExports(targetId, targetFormat)
+    if (activeId.value !== targetId || activeFormat.value !== targetFormat) return
     exportStatus.value = res
     const exportableSet = new Set((res?.items || []).filter((i) => i.exportable).map((i) => i.episode_id))
     selectedRowKeys.value = selectedRowKeys.value.filter((id) => exportableSet.has(id))
@@ -203,22 +239,26 @@ async function runExport(episodeIds?: number[]) {
   if (isSingle) submittingRowId.value = episodeIds[0]
   else submitting.value = true
 
+  const targetId = activeId.value
+  const targetFormat = activeFormat.value
   try {
-    const res = await datasetsApi.triggerExport(activeId.value, episodeIds)
-    exportStatus.value = res
-    selectedRowKeys.value = []
-    syncPoll()
+    const res = await datasetsApi.triggerExport(targetId, episodeIds, targetFormat)
+    if (activeId.value === targetId && activeFormat.value === targetFormat) {
+      exportStatus.value = res
+      selectedRowKeys.value = []
+      syncPoll()
+    }
 
     const qCount = res?.queued?.length ?? 0
     const sCount = res?.skipped?.length ?? 0
     if (qCount > 0 && sCount > 0) {
-      toast(`已提交 ${qCount} 条数据进入导出队列，跳过 ${sCount} 条`)
+      toast(`已提交 ${qCount} 条数据按「${activeFormatLabel.value}」导出，跳过 ${sCount} 条`)
     } else if (qCount > 0) {
-      toast(`已提交 ${qCount} 条数据进入导出队列`)
+      toast(`已提交 ${qCount} 条数据按「${activeFormatLabel.value}」进入导出队列`)
     } else if (sCount > 0) {
       toast(res.skipped[0]?.reason || `未提交新任务（跳过 ${sCount} 条）`, { type: 'warn' })
     } else {
-      toast('当前没有需要导出的新数据')
+      toast('当前格式下没有需要导出的新数据')
     }
   } catch (err: any) {
     toast(err?.message || '触发导出失败', { type: 'warn' })
@@ -229,9 +269,8 @@ async function runExport(episodeIds?: number[]) {
   }
 }
 
-watch(activeId, () => {
+watch([activeId, activeFormat], () => {
   selectedRowKeys.value = []
-  q.value = ''
   stateFilter.value = 'all'
   page.value = 1
   stopPoll()
@@ -265,15 +304,22 @@ onBeforeUnmount(() => {
     >
       导出所选 ({{ selectedRowKeys.length }})
     </a-button>
+    <a-button
+      v-else-if="exportEnabled && activeDataset && exportableItems.length"
+      type="primary"
+      :loading="submitting"
+      @click="runExport()"
+    >
+      导出全部待导 ({{ exportableItems.length }})
+    </a-button>
   </PageHead>
 
   <div v-if="exportStatus && !exportStatus.enabled" class="ds-disabled-tip">
-    当前服务器未配置数据导出功能，仅可查看已有记录。
+    当前服务器未开启「{{ activeFormatLabel }}」格式导出，可切换其他已开启格式或仅查看已有记录。
   </div>
 
   <div class="card">
     <div class="toolbar">
-      <span class="muted" style="font-size:12.5px;white-space:nowrap">当前数据集：</span>
       <a-select
         v-model:value="activeId"
         style="width:200px"
@@ -284,14 +330,22 @@ onBeforeUnmount(() => {
       />
 
       <a-select
+        v-model:value="activeFormat"
+        style="width:190px"
+        aria-label="导出格式"
+        :options="formatOpts"
+      />
+
+      <a-select
         v-model:value="stateFilter"
-        style="width:145px"
+        style="width:140px"
         aria-label="导出状态筛选"
         :options="[
           { value: 'all', label: '全部状态' },
           { value: 'none', label: '未导出' },
           { value: 'active', label: '排队 / 导出中' },
           { value: 'ok', label: '已导出' },
+          { value: 'unlabeled', label: '未带标注' },
           { value: 'failed', label: '导出失败' },
         ]"
       />
@@ -347,18 +401,21 @@ onBeforeUnmount(() => {
         <!-- 标注情况 -->
         <template v-else-if="column.key === 'labeled'">
           <span v-if="record.labeled === true" class="ds-tag ok">已带标注</span>
-          <a-tooltip v-else-if="record.labeled === false" title="转换成功，但未匹配到标注文件，已按未标注导出">
+          <a-tooltip v-else-if="record.labeled === false" title="转换成功，但未匹配到标注文件，已按未标注导出，可重新导出">
             <span class="ds-tag warn">未带标注</span>
           </a-tooltip>
           <span v-else class="muted">—</span>
         </template>
 
-        <!-- 帧数 / 片段 -->
+        <!-- 帧数 / 规格（HDF5、MCAP 额外显示输出文件大小） -->
         <template v-else-if="column.key === 'stats'">
-          <span v-if="record.total_frames != null || record.segment_count != null" class="mono ds-stats">
+          <span v-if="record.total_frames != null || record.segment_count != null || record.size_bytes" class="mono ds-stats">
             <template v-if="record.total_frames != null">{{ record.total_frames }} 帧</template>
             <template v-if="record.total_frames != null && record.segment_count != null"> / </template>
             <template v-if="record.segment_count != null">{{ record.segment_count }} 段</template>
+            <template v-if="record.size_bytes">
+              <template v-if="record.total_frames != null || record.segment_count != null"> · </template>{{ fmtBytes(record.size_bytes) }}
+            </template>
           </span>
           <span v-else class="muted">—</span>
         </template>
@@ -396,7 +453,7 @@ onBeforeUnmount(() => {
             :disabled="submitting"
             @click="runExport([record.episode_id])"
           >
-            {{ record.state === 'failed' || record.state === 'timeout' ? '重试' : '导出' }}
+            {{ record.state === 'failed' || record.state === 'timeout' ? '重试' : record.state === 'unlabeled' ? '重新导出' : '导出' }}
           </a-button>
           <a-button
             v-else-if="record.state === 'ok' && record.output_path"

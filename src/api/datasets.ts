@@ -8,7 +8,15 @@ export interface DatasetOptionOut {
   status: string
 }
 
-export type ExportItemState = 'none' | 'queued' | 'running' | 'ok' | 'failed' | 'timeout' | (string & {})
+export type ExportFormat = 'lerobot' | 'hdf5' | 'mcap' | (string & {})
+
+export interface ExportFormatOut {
+  value: ExportFormat
+  label: string
+  enabled: boolean
+}
+
+export type ExportItemState = 'none' | 'queued' | 'running' | 'ok' | 'unlabeled' | 'failed' | 'timeout' | (string & {})
 
 export interface ExportItemOut {
   episode_id: number
@@ -24,6 +32,7 @@ export interface ExportItemOut {
   labeled?: boolean | null
   segment_count?: number | null
   total_frames?: number | null
+  size_bytes?: number | null
   messages?: string[]
   job_id?: number | null
   created_at?: string | null
@@ -32,6 +41,9 @@ export interface ExportItemOut {
 
 export interface ExportStatusOut {
   enabled: boolean
+  format?: ExportFormat
+  format_label?: string
+  formats?: ExportFormatOut[]
   dataset_id: number
   dataset_code: string
   dataset_name: string
@@ -55,11 +67,11 @@ export interface ExportRequestOut extends ExportStatusOut {
 export const datasetsApi = {
   getOptions: (params?: { scene_id?: number; keyword?: string }) =>
     api.get<DatasetOptionOut[]>('/datasets/options', params),
-  getExports: (datasetId: number) =>
-    api.get<ExportStatusOut>(`/datasets/${datasetId}/exports`),
-  triggerExport: (datasetId: number, episodeIds?: number[]) =>
-    api.post<ExportRequestOut>(
-      `/datasets/${datasetId}/export`,
-      episodeIds && episodeIds.length ? { episode_ids: episodeIds } : {}
-    ),
+  getExports: (datasetId: number, format: ExportFormat = 'lerobot') =>
+    api.get<ExportStatusOut>(`/datasets/${datasetId}/exports`, { format }),
+  triggerExport: (datasetId: number, episodeIds?: number[], format: ExportFormat = 'lerobot') =>
+    api.post<ExportRequestOut>(`/datasets/${datasetId}/export`, {
+      format,
+      ...(episodeIds && episodeIds.length ? { episode_ids: episodeIds } : {}),
+    }),
 }
