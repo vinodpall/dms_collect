@@ -69,7 +69,7 @@ const datasetCount = ref<number | null>(null)
 const s1 = reactive({
   online: true as boolean | null,
   probeConnected: false,
-  host: '主控业务与热数据服务',
+  host: '',
   used_gb: null as number | null,
   total_gb: null as number | null,
   mounts: {} as Record<string, MountDir>,
@@ -78,7 +78,7 @@ const s1 = reactive({
 const s2 = reactive({
   online: null as boolean | null,
   probeConnected: false,
-  host: '解算算力与异机备份服务',
+  host: '',
   used_gb: null as number | null,
   total_gb: null as number | null,
   last_sync_at: null as string | null,
@@ -199,8 +199,14 @@ function resetPolicy() {
   Object.assign(draft, savedPolicy)
 }
 
-function fmtCap(used?: number | null, total?: number | null): string {
-  if (used == null || total == null || total <= 0) return '待接入磁盘探针'
+function fmtSize(gb?: number | null): string {
+  if (gb == null) return '—'
+  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`
+  return `${gb.toFixed(0)} GB`
+}
+
+function fmtCapPair(used?: number | null, total?: number | null): string {
+  if (used == null || total == null || total <= 0) return '—'
   if (total >= 1024) return `${(used / 1024).toFixed(2)} / ${(total / 1024).toFixed(2)} TB`
   return `${used.toFixed(0)} / ${total.toFixed(0)} GB`
 }
@@ -210,48 +216,24 @@ function usedPct(used?: number | null, total?: number | null): number {
   return Math.min(100, Math.round((used / total) * 100))
 }
 
-function mountMeta(mounts: Record<string, MountDir>, path: string, fallback: string): string {
+function mountCap(mounts: Record<string, MountDir>, path: string): { text: string; pct: number | null } {
   const m = mounts[path]
   if (m && m.used_gb != null && m.total_gb != null && m.total_gb > 0) {
-    return fmtCap(m.used_gb, m.total_gb)
+    return { text: fmtCapPair(m.used_gb, m.total_gb), pct: usedPct(m.used_gb, m.total_gb) }
   }
-  return fallback
+  return { text: '—', pct: null }
 }
 
-const s1Rows = computed(() => [
-  {
-    path: '/data/incoming',
-    role: '导入与上传暂存区',
-    meta: mountMeta(s1.mounts, '/data/incoming', `${draft.stagingKeepDays} 天自动回收`),
-  },
-  {
-    path: '/data/episodes',
-    role: '活跃原始与切片数据',
-    meta: mountMeta(s1.mounts, '/data/episodes', episodesTotal.value !== null ? `${fmt(episodesTotal.value)} 条已入库` : '—'),
-  },
-  {
-    path: '/var/lib/postgresql',
-    role: '业务元数据主库',
-    meta: mountMeta(s1.mounts, '/var/lib/postgresql', `DB ${healthInfo.value.db === 'ok' ? '正常' : healthInfo.value.db} · Redis ${healthInfo.value.redis === 'ok' ? '正常' : healthInfo.value.redis}`),
-  },
+const s1Mounts = computed(() => [
+  { label: '上传暂存', path: '/data/incoming', ...mountCap(s1.mounts, '/data/incoming') },
+  { label: '活跃数据', path: '/data/episodes', ...mountCap(s1.mounts, '/data/episodes') },
+  { label: '元数据主库', path: '/var/lib/postgresql', ...mountCap(s1.mounts, '/var/lib/postgresql') },
 ])
 
-const s2Rows = computed(() => [
-  {
-    path: '/data/datasets',
-    role: '发布训练数据集',
-    meta: mountMeta(s2.mounts, '/data/datasets', datasetCount.value !== null ? `${fmt(datasetCount.value)} 个数据集` : '—'),
-  },
-  {
-    path: '/backup/episodes_mirror',
-    role: '原始数据异机镜像',
-    meta: mountMeta(s2.mounts, '/backup/episodes_mirror', draft.autoSync ? `每日 ${draft.syncTime} 增量` : '自动同步已关'),
-  },
-  {
-    path: '/backup/pg_dump',
-    role: '数据库跨机转储快照',
-    meta: mountMeta(s2.mounts, '/backup/pg_dump', `保留 ${draft.dbBackupKeepDays} 天`),
-  },
+const s2Mounts = computed(() => [
+  { label: '训练数据集', path: '/data/datasets', ...mountCap(s2.mounts, '/data/datasets') },
+  { label: '异机镜像', path: '/backup/episodes_mirror', ...mountCap(s2.mounts, '/backup/episodes_mirror') },
+  { label: '数据库快照', path: '/backup/pg_dump', ...mountCap(s2.mounts, '/backup/pg_dump') },
 ])
 
 onMounted(() => {
@@ -262,155 +244,192 @@ onMounted(() => {
 <template>
   <PageHead title="存储管理" />
 
-  <!-- 第一行：双服务器节点与挂载卷状态 -->
+  <!-- 第一排：双服务器 Dashboard 卡片 -->
   <div class="stg-grid">
     <!-- Server-01 -->
-    <section class="card stg-card">
-      <header class="stg-head">
-        <div class="stg-node-id">
+    <section class="card stg-node">
+      <div class="card-head">
+        <div class="stg-node-title">
           <span class="stg-ico"><AppIcon name="drive" /></span>
-          <div>
-            <div class="stg-title-row">
-              <h2>Server-01</h2>
-              <span class="stg-role-tag">主节点</span>
-            </div>
-            <span class="stg-sub">{{ s1.host }}</span>
-          </div>
+          <h2>Server-01</h2>
+          <span class="stg-tag">主节点</span>
+          <span v-if="s1.host" class="stg-host mono">{{ s1.host }}</span>
         </div>
         <StatusBadge
           :kind="s1.online === true ? 'good' : s1.online === false ? 'crit' : ''"
           :text="s1.online === true ? '在线' : s1.online === false ? '离线' : '待检测'"
         />
-      </header>
-
-      <div class="stg-meter-block">
-        <div class="stg-meter-top">
-          <span class="muted">磁盘使用</span>
-          <span class="mono" :class="{ muted: !s1.probeConnected }">
-            {{ fmtCap(s1.used_gb, s1.total_gb) }}
-            <template v-if="s1.probeConnected"> ({{ usedPct(s1.used_gb, s1.total_gb) }}%)</template>
-          </span>
-        </div>
-        <div class="stg-bar">
-          <i
-            class="stg-bar-fill"
-            :class="{ warn: usedPct(s1.used_gb, s1.total_gb) >= draft.warnWatermarkPct }"
-            :style="{ width: `${usedPct(s1.used_gb, s1.total_gb)}%` }"
-          />
-          <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
-        </div>
       </div>
 
-      <div class="stg-vols">
-        <div v-for="r in s1Rows" :key="r.path" class="stg-vol-row">
-          <code class="stg-path">{{ r.path }}</code>
-          <span class="stg-vol-role">{{ r.role }}</span>
-          <span class="stg-vol-meta num">{{ r.meta }}</span>
+      <div class="stg-body">
+        <!-- 磁盘容量主仪表 -->
+        <div class="stg-cap">
+          <div class="stg-cap-row">
+            <div class="stg-cap-val">
+              <span class="stg-cap-label">磁盘容量</span>
+              <div class="stg-cap-nums num">
+                <template v-if="s1.probeConnected && s1.total_gb">
+                  <b>{{ fmtSize(s1.used_gb) }}</b>
+                  <span class="muted">/ {{ fmtSize(s1.total_gb) }}</span>
+                </template>
+                <span v-else class="stg-placeholder">待接入探针</span>
+              </div>
+            </div>
+            <div class="stg-cap-pct num" :class="{ warn: usedPct(s1.used_gb, s1.total_gb) >= draft.warnWatermarkPct }">
+              {{ s1.probeConnected && s1.total_gb ? `${usedPct(s1.used_gb, s1.total_gb)}%` : '—' }}
+            </div>
+          </div>
+          <div class="stg-bar">
+            <i
+              class="stg-bar-fill"
+              :class="{ warn: usedPct(s1.used_gb, s1.total_gb) >= draft.warnWatermarkPct }"
+              :style="{ width: `${usedPct(s1.used_gb, s1.total_gb)}%` }"
+            />
+            <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
+          </div>
+        </div>
+
+        <!-- 节点核心指标 -->
+        <div class="stg-metrics">
+          <div class="stg-metric">
+            <span class="stg-m-label">已入库采集</span>
+            <b class="stg-m-val num">{{ episodesTotal !== null ? `${fmt(episodesTotal)} 条` : '—' }}</b>
+          </div>
+          <div class="stg-metric">
+            <span class="stg-m-label">PostgreSQL</span>
+            <b class="stg-m-val stg-status-val">
+              <i class="stg-dot" :class="healthInfo.db === 'ok' ? 'ok' : 'err'" />
+              {{ healthInfo.db === 'ok' ? '正常' : healthInfo.db }}
+            </b>
+          </div>
+          <div class="stg-metric">
+            <span class="stg-m-label">Redis</span>
+            <b class="stg-m-val stg-status-val">
+              <i class="stg-dot" :class="healthInfo.redis === 'ok' ? 'ok' : 'err'" />
+              {{ healthInfo.redis === 'ok' ? '正常' : healthInfo.redis }}
+            </b>
+          </div>
+        </div>
+
+        <!-- 目录分布 -->
+        <div class="stg-mounts">
+          <div v-for="m in s1Mounts" :key="m.path" class="stg-mount-row">
+            <span class="stg-mount-name">{{ m.label }}</span>
+            <code class="stg-mount-path">{{ m.path }}</code>
+            <span class="stg-mount-cap num">{{ m.text }}</span>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Server-02 -->
-    <section class="card stg-card">
-      <header class="stg-head">
-        <div class="stg-node-id">
+    <section class="card stg-node">
+      <div class="card-head">
+        <div class="stg-node-title">
           <span class="stg-ico"><AppIcon name="db" /></span>
-          <div>
-            <div class="stg-title-row">
-              <h2>Server-02</h2>
-              <span class="stg-role-tag">算力与备份</span>
-            </div>
-            <span class="stg-sub">{{ s2.host }}</span>
-          </div>
+          <h2>Server-02</h2>
+          <span class="stg-tag">算力与备份</span>
+          <span v-if="s2.host" class="stg-host mono">{{ s2.host }}</span>
         </div>
         <StatusBadge
           :kind="s2.online === true ? 'good' : s2.online === false ? 'crit' : ''"
-          :text="s2.online === true ? '在线' : s2.online === false ? '离线' : '探针待接入'"
+          :text="s2.online === true ? '在线' : s2.online === false ? '离线' : '待接入'"
         />
-      </header>
-
-      <div class="stg-meter-block">
-        <div class="stg-meter-top">
-          <span class="muted">磁盘使用</span>
-          <span class="mono" :class="{ muted: !s2.probeConnected }">
-            {{ fmtCap(s2.used_gb, s2.total_gb) }}
-            <template v-if="s2.probeConnected"> ({{ usedPct(s2.used_gb, s2.total_gb) }}%)</template>
-          </span>
-        </div>
-        <div class="stg-bar">
-          <i
-            class="stg-bar-fill"
-            :class="{ warn: usedPct(s2.used_gb, s2.total_gb) >= draft.warnWatermarkPct }"
-            :style="{ width: `${usedPct(s2.used_gb, s2.total_gb)}%` }"
-          />
-          <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
-        </div>
       </div>
 
-      <div class="stg-vols">
-        <div v-for="r in s2Rows" :key="r.path" class="stg-vol-row">
-          <code class="stg-path">{{ r.path }}</code>
-          <span class="stg-vol-role">{{ r.role }}</span>
-          <span class="stg-vol-meta num">{{ r.meta }}</span>
+      <div class="stg-body">
+        <!-- 磁盘容量主仪表 -->
+        <div class="stg-cap">
+          <div class="stg-cap-row">
+            <div class="stg-cap-val">
+              <span class="stg-cap-label">磁盘容量</span>
+              <div class="stg-cap-nums num">
+                <template v-if="s2.probeConnected && s2.total_gb">
+                  <b>{{ fmtSize(s2.used_gb) }}</b>
+                  <span class="muted">/ {{ fmtSize(s2.total_gb) }}</span>
+                </template>
+                <span v-else class="stg-placeholder">待接入探针</span>
+              </div>
+            </div>
+            <div class="stg-cap-pct num" :class="{ warn: usedPct(s2.used_gb, s2.total_gb) >= draft.warnWatermarkPct }">
+              {{ s2.probeConnected && s2.total_gb ? `${usedPct(s2.used_gb, s2.total_gb)}%` : '—' }}
+            </div>
+          </div>
+          <div class="stg-bar">
+            <i
+              class="stg-bar-fill"
+              :class="{ warn: usedPct(s2.used_gb, s2.total_gb) >= draft.warnWatermarkPct }"
+              :style="{ width: `${usedPct(s2.used_gb, s2.total_gb)}%` }"
+            />
+            <em class="stg-bar-mark" :style="{ left: `${draft.warnWatermarkPct}%` }" :title="`预警线 ${draft.warnWatermarkPct}%`" />
+          </div>
+        </div>
+
+        <!-- 节点核心指标 -->
+        <div class="stg-metrics">
+          <div class="stg-metric">
+            <span class="stg-m-label">训练数据集</span>
+            <b class="stg-m-val num">{{ datasetCount !== null ? `${fmt(datasetCount)} 个` : '—' }}</b>
+          </div>
+          <div class="stg-metric">
+            <span class="stg-m-label">跨机同步</span>
+            <b class="stg-m-val num">
+              {{ s2.last_sync_at || (draft.autoSync ? `每日 ${draft.syncTime}` : '已关闭') }}
+            </b>
+          </div>
+          <div class="stg-metric">
+            <span class="stg-m-label">快照留存</span>
+            <b class="stg-m-val num">{{ draft.dbBackupKeepDays }} 天</b>
+          </div>
+        </div>
+
+        <!-- 目录分布 -->
+        <div class="stg-mounts">
+          <div v-for="m in s2Mounts" :key="m.path" class="stg-mount-row">
+            <span class="stg-mount-name">{{ m.label }}</span>
+            <code class="stg-mount-path">{{ m.path }}</code>
+            <span class="stg-mount-cap num">{{ m.text }}</span>
+          </div>
         </div>
       </div>
     </section>
   </div>
 
-  <!-- 第二行：异机备份策略 & 生命周期清理策略（左右紧凑对齐行） -->
+  <!-- 第二排：简洁单行策略配置 -->
   <div class="stg-grid">
-    <section class="card stg-card">
-      <header class="stg-sec-head">
-        <div>
-          <h2>异机备份与容量预警</h2>
-          <span class="stg-sub">Server-01 新增入库数据与主库快照单向同步至 Server-02</span>
-        </div>
-        <span class="stg-flow-pill mono">S01 → S02</span>
-      </header>
-
-      <div class="stg-rows">
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>启用每日跨机增量备份</b>
-            <span>采用只增不删镜像策略，防止单机磁盘故障或误删</span>
-          </div>
+    <section class="card">
+      <div class="card-head">
+        <h2>异机备份与预警</h2>
+        <span class="stg-pill mono">S01 → S02</span>
+      </div>
+      <div class="stg-policy-list">
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">每日增量备份</span>
           <a-switch v-model:checked="draft.autoSync" :disabled="!mayEdit" />
         </div>
-
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>自动同步执行时间</b>
-            <span>避开日间产线上传与标注高峰</span>
-          </div>
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">自动同步时间</span>
           <a-select
             v-model:value="draft.syncTime"
-            style="width: 124px"
+            style="width: 120px"
             :disabled="!mayEdit || !draft.autoSync"
             :options="[
-              { value: '01:00', label: '每日 01:00' },
-              { value: '02:00', label: '每日 02:00' },
-              { value: '03:00', label: '每日 03:00' },
-              { value: '04:00', label: '每日 04:00' },
+              { value: '01:00', label: '01:00' },
+              { value: '02:00', label: '02:00' },
+              { value: '03:00', label: '03:00' },
+              { value: '04:00', label: '04:00' },
             ]"
           />
         </div>
-
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>数据库异机快照保留</b>
-            <span>Server-02 跨机 PG 转储快照留存天数</span>
-          </div>
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">数据库快照保留</span>
           <div class="stg-ctrl-unit">
             <a-input-number v-model:value="draft.dbBackupKeepDays" :min="7" :max="365" :disabled="!mayEdit" style="width: 88px" />
             <span>天</span>
           </div>
         </div>
-
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>磁盘高水位预警阈值</b>
-            <span>超过阈值触发系统告警，达 95% 暂停新导入任务</span>
-          </div>
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">磁盘高水位预警</span>
           <div class="stg-ctrl-unit">
             <a-input-number v-model:value="draft.warnWatermarkPct" :min="60" :max="95" :disabled="!mayEdit" style="width: 88px" />
             <span>%</span>
@@ -419,58 +438,42 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="card stg-card">
-      <header class="stg-sec-head">
-        <div>
-          <h2>生命周期与空间回收</h2>
-          <span class="stg-sub">按阶段自动清理临时目录与超期冷数据，保障主节点空间充裕</span>
-        </div>
-        <span class="stg-meta-pill num">放弃记录 {{ canceledImports }} 条</span>
-      </header>
-
-      <div class="stg-rows">
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>失败与已放弃导入缓存</b>
-            <span>自动清理超期的临时分片与未入库校验缓存</span>
-          </div>
+    <section class="card">
+      <div class="card-head">
+        <h2>生命周期回收</h2>
+        <span class="stg-pill num">放弃记录 {{ canceledImports }} 条</span>
+      </div>
+      <div class="stg-policy-list">
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">失败导入缓存清理</span>
           <div class="stg-ctrl-unit">
             <a-input-number v-model:value="draft.tempCleanupDays" :min="1" :max="90" :disabled="!mayEdit" style="width: 88px" />
             <span>天</span>
           </div>
         </div>
-
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>上传暂存区回收（/data/incoming）</b>
-            <span>确认入库且完成备机镜像后，超期回收源暂存目录</span>
-          </div>
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">上传暂存区回收</span>
           <div class="stg-ctrl-unit">
             <a-input-number v-model:value="draft.stagingKeepDays" :min="3" :max="180" :disabled="!mayEdit" style="width: 88px" />
             <span>天</span>
           </div>
         </div>
-
-        <div class="stg-set-row">
-          <div class="stg-set-info">
-            <b>主节点历史冷数据卸载</b>
-            <span>已导出训练集且已在 Server-02 留档的超期原始包</span>
-          </div>
+        <div class="stg-policy-row">
+          <span class="stg-policy-label">主节点冷数据卸载</span>
           <div class="stg-ctrl-unit">
             <a-input-number v-model:value="draft.primaryOffloadDays" :min="14" :max="730" :disabled="!mayEdit" style="width: 88px" />
             <span>天</span>
           </div>
         </div>
-
         <div v-if="!mayEdit" class="stg-readonly-tip">
           <AppIcon name="lock" size="sm" />
-          <span>当前角色仅可查看，调整策略请联系系统管理员</span>
+          <span>当前角色仅可查看</span>
         </div>
       </div>
     </section>
   </div>
 
-  <SaveBar v-if="dirty && mayEdit" msg="有未保存的存储备份与回收策略" @save="savePolicy" @reset="resetPolicy" />
+  <SaveBar v-if="dirty && mayEdit" msg="有未保存的存储策略" @save="savePolicy" @reset="resetPolicy" />
 </template>
 
 <style scoped>
@@ -480,32 +483,17 @@ onMounted(() => {
   gap: 16px;
 }
 
-.stg-card {
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.stg-head,
-.stg-sec-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.stg-node-id {
+.stg-node-title {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .stg-ico {
-  width: 38px;
-  height: 38px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent-text);
   display: grid;
@@ -513,54 +501,87 @@ onMounted(() => {
   flex: none;
 }
 
-.stg-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.stg-head h2,
-.stg-sec-head h2 {
-  font-size: 15.5px;
-  font-weight: 600;
-  color: var(--title);
-  line-height: 1.3;
-}
-
-.stg-role-tag {
+.stg-tag {
   font-size: 11.5px;
   font-weight: 500;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 4px;
   background: var(--surface-3);
   color: var(--muted);
+  white-space: nowrap;
 }
 
-.stg-sub {
-  display: block;
-  margin-top: 3px;
-  font-size: 12.5px;
+.stg-host {
+  font-size: 12px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* 简洁容量进度条（带高水位刻度线） */
-.stg-meter-block {
-  padding: 12px 14px;
+.stg-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 磁盘容量主仪表 */
+.stg-cap {
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--surface-2);
 }
 
-.stg-meter-top {
+.stg-cap-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  font-size: 12.5px;
-  margin-bottom: 8px;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.stg-cap-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.stg-cap-nums {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.stg-cap-nums b {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--title);
+  line-height: 1.1;
+}
+
+.stg-placeholder {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.stg-cap-pct {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--accent-text);
+  line-height: 1.1;
+}
+
+.stg-cap-pct.warn {
+  color: var(--warn-solid);
 }
 
 .stg-bar {
   position: relative;
-  height: 6px;
+  height: 7px;
   border-radius: 999px;
   background: var(--surface-3);
   overflow: visible;
@@ -588,59 +609,107 @@ onMounted(() => {
   opacity: 0.7;
 }
 
-/* 扁平化目录行（无嵌套边框盒子） */
-.stg-vols {
+/* 3 列节点核心指标 */
+.stg-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stg-metric {
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
   display: flex;
   flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
-.stg-vol-row {
-  display: grid;
-  grid-template-columns: 176px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 2px;
-  border-bottom: 1px solid var(--row-line);
-  font-size: 13px;
-}
-
-.stg-vol-row:first-child {
-  border-top: 1px solid var(--row-line);
-}
-
-.stg-vol-row:last-child {
-  border-bottom: 0;
-  padding-bottom: 2px;
-}
-
-.stg-path {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--accent-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stg-vol-role {
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stg-vol-meta {
-  font-size: 12.5px;
+.stg-m-label {
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
 
-/* 策略设置水平行 */
-.stg-flow-pill,
-.stg-meta-pill {
+.stg-m-val {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stg-status-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.stg-dot.ok {
+  background: var(--good-solid, #10b981);
+}
+
+.stg-dot.err {
+  background: var(--crit-solid, #ef4444);
+}
+
+/* 挂载目录极简列表 */
+.stg-mounts {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--row-line);
+}
+
+.stg-mount-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--row-line);
+  font-size: 13px;
+}
+
+.stg-mount-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.stg-mount-name {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.stg-mount-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stg-mount-cap {
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* 策略配置单行列表 */
+.stg-pill {
   flex: none;
   font-size: 12px;
-  padding: 3px 9px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -648,40 +717,28 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.stg-rows {
+.stg-policy-list {
+  padding: 6px 20px 14px;
   display: flex;
   flex-direction: column;
 }
 
-.stg-set-row {
+.stg-policy-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--row-line);
+  padding: 11px 0;
+  border-bottom: 1px solid var(--row-line);
 }
 
-.stg-set-row:last-child {
-  padding-bottom: 0;
+.stg-policy-row:last-child {
+  border-bottom: 0;
 }
 
-.stg-set-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.stg-set-info b {
+.stg-policy-label {
   font-size: 13.5px;
-  font-weight: 500;
   color: var(--text);
-}
-
-.stg-set-info span {
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .stg-ctrl-unit {
@@ -694,7 +751,7 @@ onMounted(() => {
 }
 
 .stg-readonly-tip {
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--surface-2);
@@ -707,6 +764,12 @@ onMounted(() => {
 
 @media (max-width: 1080px) {
   .stg-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .stg-metrics {
     grid-template-columns: 1fr;
   }
 }
