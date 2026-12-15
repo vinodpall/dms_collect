@@ -122,10 +122,9 @@ onMounted(async () => {
   if (!canvas.value) return
   try {
     const { createHubLine } = await import('@/components/login/hubLine')
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     api = createHubLine(canvas.value, {
       reserve: () => (root.value && root.value.clientWidth > 960 ? Math.min(460, root.value.clientWidth * 0.32) : 0),
-      still: reducedMotion,
+      still: false,
     })
   } catch (e) {
     console.warn('[login] 3D 场景初始化失败', e)
