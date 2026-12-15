@@ -93,19 +93,12 @@ const sceneOpts = computed(() =>
 const serverImportEnabled = computed(() => localRec.value?.enabled !== false)
 const vioEnabled = computed(() => Boolean(localRec.value?.vio_enabled))
 const vioBusyDirs = reactive<Record<string, boolean>>({})
-const vioBatchBusy = ref(false)
 
 const visibleLocalRecordings = computed<LocalRecordingItem[]>(() => {
   const items = localRec.value?.items ?? []
   if (localRecFilter.value === 'ready') return items.filter((i) => i.state === 'ready')
   return items
 })
-
-const noTrajReadyDirs = computed(() =>
-  (localRec.value?.items ?? [])
-    .filter((i) => i.state === 'ready' && !i.has_trajectory)
-    .map((i) => i.dir),
-)
 
 function recCustomRow(record: LocalRecordingItem) {
   if (record.state !== 'solving') return {}
@@ -264,8 +257,6 @@ async function runVio(dirs: string[], force = false) {
     })
     if (!ok) return
   }
-  const isBatch = dirs.length > 1
-  if (isBatch) vioBatchBusy.value = true
   dirs.forEach((d) => { vioBusyDirs[d] = true })
   try {
     const res = await importsApi.runLocalVio(dirs, force)
@@ -280,7 +271,6 @@ async function runVio(dirs: string[], force = false) {
   } catch (err: any) {
     toast(err?.message || '提交位姿解算失败', { type: 'crit' })
   } finally {
-    if (isBatch) vioBatchBusy.value = false
     dirs.forEach((d) => { delete vioBusyDirs[d] })
   }
 }
@@ -848,17 +838,6 @@ const itemCols = [
                 </b>
               </div>
               <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:nowrap">
-                <a-button
-                  v-if="vioEnabled && noTrajReadyDirs.length"
-                  size="small"
-                  type="primary"
-                  ghost
-                  :loading="vioBatchBusy"
-                  :disabled="!mayOperate"
-                  @click="runVio(noTrajReadyDirs)"
-                >
-                  <AppIcon v-if="!vioBatchBusy" name="bolt" size="sm" />一键解算缺失位姿 ({{ noTrajReadyDirs.length }})
-                </a-button>
                 <a-button
                   size="small"
                   style="min-width:92px"
