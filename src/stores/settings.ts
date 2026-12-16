@@ -16,6 +16,7 @@ export interface Cfg {
   alertSync: boolean
   alertDrop: boolean
   whitelistOn: boolean
+  requireTaskOutcome: boolean
 }
 
 const DEFAULT_CFG: Cfg = {
@@ -32,6 +33,7 @@ const DEFAULT_CFG: Cfg = {
   alertSync: true,
   alertDrop: true,
   whitelistOn: true,
+  requireTaskOutcome: true,
 }
 
 export const useSettings = defineStore('settings', () => {
@@ -57,6 +59,7 @@ export const useSettings = defineStore('settings', () => {
     if (map['storage.encrypt'] !== undefined) cfg.encrypt = Boolean(map['storage.encrypt'])
     if (map['storage.watermark'] !== undefined) cfg.watermark = Boolean(map['storage.watermark'])
     if (map['security.whitelist_on'] !== undefined) cfg.whitelistOn = Boolean(map['security.whitelist_on'])
+    if (map['review.require_task_outcome'] !== undefined) cfg.requireTaskOutcome = Boolean(map['review.require_task_outcome'])
 
     if (typeof map['storage.backup'] === 'object' && map['storage.backup']) {
       cfg.backup = !!map['storage.backup'].enabled
@@ -98,6 +101,7 @@ export const useSettings = defineStore('settings', () => {
     if (newCfg === undefined || 'encrypt' in newCfg) payload['storage.encrypt'] = next.encrypt
     if (newCfg === undefined || 'watermark' in newCfg) payload['storage.watermark'] = next.watermark
     if (newCfg === undefined || 'whitelistOn' in newCfg) payload['security.whitelist_on'] = next.whitelistOn
+    if (newCfg === undefined || 'requireTaskOutcome' in newCfg) payload['review.require_task_outcome'] = next.requireTaskOutcome
     if (
       newCfg === undefined ||
       'alertDrop' in newCfg ||

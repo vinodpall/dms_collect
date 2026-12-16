@@ -188,7 +188,7 @@ const algCols = [
   { title: '日志编号', key: 'code', width: 112, ellipsis: true },
   { title: '处理对象 / 批次', key: 'target', ellipsis: true },
   { title: '记录时间', key: 'time', width: 148, ellipsis: true },
-  { title: '处理阶段', key: 'stage', width: 112, ellipsis: true },
+  { title: '处理阶段', key: 'stage', width: 148, ellipsis: true },
   { title: '处理节点', key: 'node', ellipsis: true },
   { title: '级别', key: 'level', width: 76, align: 'center' as const },
   { title: '状态', key: 'state', width: 86, align: 'center' as const },

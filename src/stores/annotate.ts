@@ -80,6 +80,10 @@ export interface Clip {
   decision?: string | null
   decisionLabel?: string | null
   decidedAt?: string | null
+  taskSuccess?: boolean | null
+  taskFailureReason?: string | null
+  taskJudgedByName?: string | null
+  taskJudgedAt?: string | null
   segs: Seg[]
   preview: EpisodePreview | null
   checkReport: CheckReportOut | null
@@ -185,6 +189,10 @@ export function mapItemToClip(item: AnnotationItemOut & Partial<AnnotationItemDe
     decision: (item as any).decision ?? existing?.decision ?? null,
     decisionLabel: (item as any).decision_label ?? existing?.decisionLabel ?? null,
     decidedAt: (item as any).decided_at ?? existing?.decidedAt ?? null,
+    taskSuccess: item.task_success !== undefined ? (item.task_success ?? null) : (existing?.taskSuccess ?? null),
+    taskFailureReason: item.task_failure_reason !== undefined ? (item.task_failure_reason ?? null) : (existing?.taskFailureReason ?? null),
+    taskJudgedByName: item.task_judged_by_name !== undefined ? (item.task_judged_by_name ?? null) : (existing?.taskJudgedByName ?? null),
+    taskJudgedAt: item.task_judged_at !== undefined ? (item.task_judged_at ?? null) : (existing?.taskJudgedAt ?? null),
     segs: hasDetail ? item.segments!.map(mapSegmentOut) : (existing?.segs ?? []),
     preview: item.preview !== undefined ? (item.preview ?? null) : (existing?.preview ?? null),
     checkReport: item.check_report !== undefined ? (item.check_report ?? null) : (existing?.checkReport ?? null),

@@ -84,6 +84,7 @@ const filteredRows = computed(() => {
       String(it.episode_id),
       it.state_label,
       it.error_msg || '',
+      it.task_failure_reason || '',
       ...(it.messages || []),
     ]
       .join(' ')
@@ -99,15 +100,16 @@ watch([q, stateFilter], () => {
 const columns = computed(() => {
   const cols: any[] = [
     { title: '数据条目', key: 'file', ellipsis: true },
-    { title: '导出状态', key: 'state', width: 116, align: 'center' as const },
-    { title: '标注', key: 'labeled', width: 96, align: 'center' as const },
-    { title: '帧数 / 规格', key: 'stats', width: 136 },
+    { title: '导出状态', key: 'state', width: 112, align: 'center' as const },
+    { title: '标注', key: 'labeled', width: 86, align: 'center' as const },
+    { title: '任务结果', key: 'outcome', width: 86, align: 'center' as const },
+    { title: '帧数 / 规格', key: 'stats', width: 132 },
     { title: '输出位置', key: 'output', ellipsis: true },
-    { title: '完成时间', key: 'finished', width: 164 },
+    { title: '完成时间', key: 'finished', width: 154 },
     { title: '状态说明', key: 'remark', ellipsis: true },
   ]
   if (exportEnabled.value) {
-    cols.push({ title: '操作', key: 'action', width: 96, align: 'center' as const })
+    cols.push({ title: '操作', key: 'action', width: 88, align: 'center' as const })
   }
   return cols
 })
@@ -407,6 +409,15 @@ onBeforeUnmount(() => {
           <span v-else class="muted">—</span>
         </template>
 
+        <!-- 任务结果 -->
+        <template v-else-if="column.key === 'outcome'">
+          <span v-if="record.task_success === true" class="ds-tag ok">成功</span>
+          <a-tooltip v-else-if="record.task_success === false" :title="record.task_failure_reason || '任务失败'">
+            <span class="ds-tag crit">失败</span>
+          </a-tooltip>
+          <span v-else class="muted">—</span>
+        </template>
+
         <!-- 帧数 / 规格（HDF5、MCAP 额外显示输出文件大小） -->
         <template v-else-if="column.key === 'stats'">
           <span v-if="record.total_frames != null || record.segment_count != null || record.size_bytes" class="mono ds-stats">
@@ -566,6 +577,12 @@ onBeforeUnmount(() => {
 .ds-tag.warn {
   color: var(--warn);
   background: var(--warn-soft);
+  border: 1px solid var(--line);
+  cursor: help;
+}
+.ds-tag.crit {
+  color: var(--crit);
+  background: var(--crit-soft);
   border: 1px solid var(--line);
   cursor: help;
 }

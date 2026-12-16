@@ -37,6 +37,8 @@ export interface DecideIn {
   reasons?: ReviewIssueType[] | null
   comment?: string | null
   dim_scores?: Record<string, number> | null
+  task_success?: boolean | null
+  task_failure_reason?: string | null
 }
 
 export interface IssueIn {

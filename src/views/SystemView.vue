@@ -233,8 +233,25 @@ onMounted(async () => {
         </div>
       </div>
     </div>
-    <div class="card"><div class="card-head"><div><h2>告警通知</h2></div></div>
-      <div class="card-body" style="display:flex;flex-direction:column;gap:14px"><div v-for="s in alertSw" :key="s[0]" class="row between"><b>{{ s[1] }}</b><a-switch v-model:checked="draft[s[0]]" :disabled="!isAdmin" :aria-label="s[1]" /></div></div>
+    <div class="grid g2">
+      <div class="card">
+        <div class="card-head"><div><h2>告警通知</h2></div></div>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:14px">
+          <div v-for="s in alertSw" :key="s[0]" class="row between"><b>{{ s[1] }}</b><a-switch v-model:checked="draft[s[0]]" :disabled="!isAdmin" :aria-label="s[1]" /></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>审核规则</h2></div></div>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:14px">
+          <div class="row between">
+            <div>
+              <b>审核通过时必须判定任务结果</b>
+              <div class="muted" style="font-size:12px;margin-top:2px">开启后，审核员通过数据时必须标明采集任务成功或失败</div>
+            </div>
+            <a-switch v-model:checked="draft.requireTaskOutcome" :disabled="!isAdmin" aria-label="审核通过时必须判定任务结果" />
+          </div>
+        </div>
+      </div>
     </div>
     <SaveBar v-if="cfgDirty && isAdmin" msg="系统设置有未保存的修改" @save="saveCfg" @reset="resetCfg" />
   </template>

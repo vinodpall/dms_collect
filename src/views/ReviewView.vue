@@ -24,6 +24,7 @@ import {
 } from '@/stores/review'
 import { useDict } from '@/stores/dict'
 import { useSession } from '@/stores/session'
+import { useSettings } from '@/stores/settings'
 import { toast } from '@/composables/toast'
 import { confirmDlg } from '@/composables/confirm'
 import type { BadgeKind } from '@/constants'
@@ -33,6 +34,7 @@ const annStore = useAnnotate()
 const rv = useReview()
 const dict = useDict()
 const session = useSession()
+const settings = useSettings()
 const router = useRouter()
 
 const canReview = computed(() => session.can('review'))
@@ -329,6 +331,8 @@ const dec = reactive({
   v: 'approve' as Verdict,
   reasons: [] as IssueKind[],
   text: '',
+  taskSuccess: null as boolean | null,
+  taskFailureReason: '',
   enableScore: false,
   scores: { time: 5, action: 5, obj: 5, semantic: 5, outcome: 5, consistency: 5 } as Record<string, number>,
 })
@@ -345,6 +349,8 @@ function openDecision(v: Verdict) {
     v,
     reasons: v === 'reject' || v === 'redo' ? defaultReasons : [],
     text: v === 'reject' || v === 'redo' ? flagged : '',
+    taskSuccess: clip.value?.taskSuccess ?? null,
+    taskFailureReason: clip.value?.taskFailureReason ?? '',
     enableScore: false,
     scores: { time: 5, action: 5, obj: 5, semantic: 5, outcome: 5, consistency: 5 },
   })
@@ -354,6 +360,16 @@ async function confirmDecision() {
   const c = clip.value
   if (!c) return
   const text = dec.text.trim()
+  const isApprove = dec.v === 'approve' || dec.v === 'approve_modified'
+  const failReason = dec.taskFailureReason.trim()
+  if (isApprove) {
+    if (settings.cfg.requireTaskOutcome && dec.taskSuccess === null) {
+      return toast('请判定这条采集的任务是成功还是失败', { type: 'warn' })
+    }
+    if (dec.taskSuccess === false && !failReason) {
+      return toast('任务失败时请写明失败原因', { type: 'warn' })
+    }
+  }
   if (dec.v === 'reject' && !dec.reasons.length) return toast('驳回时请至少选择一项原因', { type: 'warn' })
   if (dec.reasons.includes('other') && !text) return toast('选择「其他原因」时请填写补充说明', { type: 'warn' })
 
@@ -366,6 +382,8 @@ async function confirmDecision() {
       reasons: dec.v === 'reject' || dec.v === 'redo' ? dec.reasons : undefined,
       comment: text || undefined,
       dim_scores: dec.enableScore ? { ...dec.scores } : undefined,
+      task_success: isApprove && dec.taskSuccess !== null ? dec.taskSuccess : undefined,
+      task_failure_reason: isApprove && dec.taskSuccess === false ? failReason : undefined,
     })
     delete orig.value[c.numericId]
     dec.open = false
@@ -514,6 +532,18 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
           <div v-if="clip.submitNote" class="callout"><AppIcon name="info" /><span><b>标注员说明：</b>{{ clip.submitNote }}</span></div>
           <div v-if="clip.rejectReason && clip.status === 'rejected'" class="callout warn" role="alert">
             <AppIcon name="alert" /><span><b>驳回原因：</b>{{ clip.rejectReason }}</span>
+          </div>
+          <div
+            v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
+            class="callout"
+            :class="clip.taskSuccess ? 'good' : 'crit'"
+          >
+            <AppIcon :name="clip.taskSuccess ? 'check' : 'alert'" />
+            <span>
+              <b>任务结果：{{ clip.taskSuccess ? '成功' : '失败' }}</b>
+              <template v-if="!clip.taskSuccess && clip.taskFailureReason"> · {{ clip.taskFailureReason }}</template>
+              <template v-if="clip.taskJudgedByName">（{{ clip.taskJudgedByName }} 判定）</template>
+            </span>
           </div>
 
           <VideoWall :clip="clip" :t="t" :playing="playing" :speed="speed" :loading="rv.loadingDetail" @refresh="refreshPreview" />
@@ -754,6 +784,42 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
       <div style="font-weight:600;margin-bottom:4px">本次修正（{{ edits.length }} 处）</div>
       <ul style="margin:0;padding-left:18px;color:var(--muted);line-height:1.7"><li v-for="x in edits" :key="x">{{ x }}</li></ul>
     </div>
+    <div v-if="dec.v === 'approve' || dec.v === 'approve_modified'" class="outcome-box">
+      <div class="outcome-head">
+        <span class="outcome-title">
+          采集任务结果
+          <span v-if="settings.cfg.requireTaskOutcome" class="req-mark">*</span>
+          <span v-else class="muted" style="font-weight:400;font-size:12px">（可选）</span>
+        </span>
+      </div>
+      <div class="outcome-btns" role="radiogroup" aria-label="采集任务结果">
+        <button
+          type="button"
+          class="outcome-btn good"
+          :class="{ active: dec.taskSuccess === true }"
+          @click="dec.taskSuccess = dec.taskSuccess === true && !settings.cfg.requireTaskOutcome ? null : true"
+        >
+          <i class="sev-dot" />任务成功
+        </button>
+        <button
+          type="button"
+          class="outcome-btn crit"
+          :class="{ active: dec.taskSuccess === false }"
+          @click="dec.taskSuccess = dec.taskSuccess === false && !settings.cfg.requireTaskOutcome ? null : false"
+        >
+          <i class="sev-dot" />任务失败
+        </button>
+      </div>
+      <a-textarea
+        v-if="dec.taskSuccess === false"
+        v-model:value="dec.taskFailureReason"
+        :rows="2"
+        :maxlength="200"
+        show-count
+        style="margin-top:10px"
+        placeholder="请写明失败原因（必填，如：第二次夹取没夹住，零件掉在台面上）"
+      />
+    </div>
     <template v-if="dec.v === 'reject' || dec.v === 'redo'">
       <div style="font-weight:600;margin-bottom:6px">原因（可多选）</div>
       <a-checkbox-group v-model:value="dec.reasons" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
@@ -842,5 +908,16 @@ kbd { font: 11px var(--font-mono); padding: 1px 5px; border: 1px solid var(--lin
 .kbd-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 6px; background: var(--surface-2); }
 .kbd-row .keys { display: flex; gap: 4px; align-items: center; }
 .kbd-row .desc { font-size: 13px; color: var(--text); }
+.outcome-box { margin-bottom: 12px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
+.outcome-head { margin-bottom: 8px; }
+.outcome-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.req-mark { color: var(--crit-solid, #ef4444); margin-left: 2px; }
+.outcome-btns { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.outcome-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; transition: all .15s ease; }
+.outcome-btn:hover { color: var(--text); border-color: var(--accent); }
+.outcome-btn.good .sev-dot { background: var(--good-solid, #10b981); }
+.outcome-btn.crit .sev-dot { background: var(--crit-solid, #ef4444); }
+.outcome-btn.good.active { background: var(--good-soft, rgba(16, 185, 129, 0.14)); border-color: var(--good-solid, #10b981); color: var(--good-solid, #10b981); font-weight: 600; }
+.outcome-btn.crit.active { background: var(--crit-soft, rgba(239, 68, 68, 0.14)); border-color: var(--crit-solid, #ef4444); color: var(--crit-solid, #ef4444); font-weight: 600; }
 @media (max-width: 900px) { .ann2, .stat-grid, .stat-grid-2 { grid-template-columns: 1fr; } }
 </style>

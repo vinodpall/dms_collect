@@ -56,6 +56,11 @@ export interface AnnotationItemOut {
   reject_reason?: string | null
   reject_count: number
   approved_at?: string | null
+  task_success?: boolean | null
+  task_failure_reason?: string | null
+  task_judged_by?: number | null
+  task_judged_by_name?: string | null
+  task_judged_at?: string | null
   version: number
   created_at?: string | null
   updated_at?: string | null

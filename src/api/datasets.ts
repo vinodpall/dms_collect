@@ -33,6 +33,8 @@ export interface ExportItemOut {
   segment_count?: number | null
   total_frames?: number | null
   size_bytes?: number | null
+  task_success?: boolean | null
+  task_failure_reason?: string | null
   messages?: string[]
   job_id?: number | null
   created_at?: string | null

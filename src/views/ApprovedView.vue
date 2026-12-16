@@ -162,12 +162,13 @@ const columns = [
   { title: '序号', key: 'seq', width: 56, align: 'center' as const },
   { title: '编号 / 文件', key: 'file', ellipsis: true },
   { title: '所属场景', key: 'scene', ellipsis: true },
-  { title: '时长 / 切片', key: 'dur', width: 132 },
-  { title: '覆盖率', key: 'cov', width: 82, align: 'center' as const },
-  { title: '标注员', key: 'owner', width: 98, ellipsis: true },
+  { title: '时长 / 切片', key: 'dur', width: 126 },
+  { title: '覆盖率', key: 'cov', width: 76, align: 'center' as const },
+  { title: '任务结果', key: 'outcome', width: 86, align: 'center' as const },
+  { title: '标注员', key: 'owner', width: 92, ellipsis: true },
   { title: '审核方式 / 审核员', key: 'review', ellipsis: true },
-  { title: '通过时间', key: 'approved_at', width: 144, ellipsis: true },
-  { title: '操作', key: 'act', width: 90, align: 'center' as const },
+  { title: '通过时间', key: 'approved_at', width: 140, ellipsis: true },
+  { title: '操作', key: 'act', width: 86, align: 'center' as const },
 ]
 
 onMounted(async () => {
@@ -247,6 +248,13 @@ onBeforeUnmount(() => {
         <template v-else-if="column.key === 'cov'">
           <span class="mono">{{ record.coverage != null ? `${Math.round(record.coverage)}%` : '—' }}</span>
         </template>
+        <template v-else-if="column.key === 'outcome'">
+          <StatusBadge v-if="record.task_success === true" kind="good" text="成功" />
+          <a-tooltip v-else-if="record.task_success === false" :title="record.task_failure_reason || '任务失败'">
+            <span><StatusBadge kind="crit" text="失败" /></span>
+          </a-tooltip>
+          <span v-else class="muted">—</span>
+        </template>
         <template v-else-if="column.key === 'owner'">
           <span>{{ record.owner_name || '—' }}</span>
         </template>
@@ -286,6 +294,10 @@ onBeforeUnmount(() => {
       <div v-if="activeClip" class="row" style="gap:8px;align-items:center">
         <span class="mono">{{ activeClip.id }} · {{ activeClip.file }}</span>
         <StatusBadge :kind="activeClip.sampled === false ? 'info' : 'good'" :text="activeClip.statusLabel || '已通过'" />
+        <a-tooltip v-if="activeClip.taskSuccess === false" :title="activeClip.taskFailureReason || '任务失败'">
+          <span><StatusBadge kind="crit" text="任务失败" /></span>
+        </a-tooltip>
+        <StatusBadge v-else-if="activeClip.taskSuccess === true" kind="good" text="任务成功" />
       </div>
       <span v-else>已审核数据回放</span>
     </template>
