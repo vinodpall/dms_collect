@@ -482,27 +482,24 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             <a-button size="small" type="primary" :loading="busy" :disabled="!rv.items.length || !canReview" title="按加急优先、时限从近到远领取" @click="doClaim()">批量领取</a-button>
           </div>
         </template>
-        <template #action="{ clip: c }">
-          <a-tooltip v-if="view === 'pool'" title="领取此条">
+        <template #meta="{ clip: c }">
+          <div v-if="c.status === 'submitted'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
+            <span class="row" style="gap:6px;min-width:0">
+              <span class="tag" :class="c.prio === 'urgent' ? 'crit' : ''" style="font-size:11px">{{ c.prio === 'urgent' ? '加急' : '普通' }}</span>
+              <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ dueText(c) }} · 标注 {{ c.owner ?? '-' }}</span>
+            </span>
             <a-button
+              v-if="view === 'pool'"
               size="small"
-              type="primary"
-              ghost
-              class="claim-ico-btn"
-              aria-label="领取此条"
+              type="link"
+              class="claim-txt-btn"
               :loading="claimingId === c.numericId"
               :disabled="!canReview || busy"
               @click.stop="doClaim(c)"
             >
-              <AppIcon v-if="claimingId !== c.numericId" name="download" size="sm" />
+              领取
             </a-button>
-          </a-tooltip>
-        </template>
-        <template #meta="{ clip: c }">
-          <span v-if="c.status === 'submitted'" class="row" style="gap:6px;font-size:11.5px">
-            <span class="tag" :class="c.prio === 'urgent' ? 'crit' : ''" style="font-size:11px">{{ c.prio === 'urgent' ? '加急' : '普通' }}</span>
-            <span class="muted">{{ dueText(c) }} · 标注 {{ c.owner ?? '-' }}</span>
-          </span>
+          </div>
           <span v-else-if="c.decisionLabel" class="muted" style="font-size:11.5px">
             结论：{{ c.decisionLabel }}<template v-if="c.decidedAt"> · {{ c.decidedAt.replace('T', ' ').slice(5, 16) }}</template>
           </span>
@@ -868,7 +865,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .claim :deep(.ant-select-selection-item) { line-height: 26px !important; }
 .claim .grow { flex: 1; min-width: 0; }
 .claim .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.claim-ico-btn { flex: none; width: 24px !important; min-width: 24px !important; height: 24px !important; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; }
+.claim-txt-btn { flex: none; height: auto !important; padding: 0 2px !important; font-size: 12px; line-height: 1.4; }
 .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .stat-grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: stretch; }
 .pad { padding: 16px 18px; }
