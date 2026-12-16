@@ -70,6 +70,7 @@ const job = ref<ImportJobDetail | null>(null)
 const jobLoading = ref(false)
 const submitting = ref(false)
 const uploading = ref(false)
+const uploadDone = ref(false)
 const confirming = ref(false)
 const abandoning = ref(false)
 const keepWarn = ref(true)
@@ -327,6 +328,7 @@ function resetCreateState() {
   errorBanner.value = ''
   keepWarn.value = true
   uploading.value = false
+  uploadDone.value = false
   submitting.value = false
 }
 
@@ -539,11 +541,23 @@ async function triggerValidate(jobIdVal: number) {
   }
 }
 
+function finishUploadOnly() {
+  uploadDone.value = true
+  emit('changed')
+  toast('本地目录上传完成，请前往「服务器目录导入」进行后续的解算与导入')
+}
+
+function goToServerImport() {
+  resetCreateState()
+  mode.value = 'umi_server'
+  fetchLocalRecordings()
+}
+
 async function retryFailedUploads() {
   if (!job.value) return
   const failed = pickedFiles.value.filter((f) => f.status !== 'done')
   if (!failed.length) {
-    await triggerValidate(job.value.id)
+    finishUploadOnly()
     return
   }
   errorBanner.value = ''
@@ -563,7 +577,7 @@ async function retryFailedUploads() {
     await runUploadPool(job.value.id, failed)
     const stillFailed = pickedFiles.value.filter((f) => f.status === 'error')
     if (!stillFailed.length) {
-      await triggerValidate(job.value.id)
+      finishUploadOnly()
     } else {
       errorBanner.value = `仍有 ${stillFailed.length} 个文件上传失败，请重试`
     }
@@ -599,7 +613,7 @@ async function submitCreate() {
       return
     }
 
-    // 浏览器上传（video 或 umi_upload）
+    // 浏览器本地目录上传（仅上传，完成后前往服务器目录继续导入）
     basePayload.files = pickedFiles.value.map((f) => ({ name: f.name, size: f.size }))
     const created = await importsApi.create(basePayload)
     job.value = created
@@ -629,7 +643,7 @@ async function submitCreate() {
       errorBanner.value = `${failed.length} 个文件上传失败，可点击“重试失败文件”补传`
       return
     }
-    await triggerValidate(created.id)
+    finishUploadOnly()
   } catch (err: any) {
     if (err instanceof ApiError && err.code === 40901 && Array.isArray(err.data?.blocked)) {
       const lines = err.data.blocked.map((b: any) => `${b.dir}（${b.state}）：${(b.messages || []).join('；') || '当前不可导入'}`)
@@ -1029,12 +1043,12 @@ const itemCols = [
             已就绪 · 勾选 {{ selectedDirs.length }} 条录制（校验含六路视频转码，无需浏览器上传）
           </span>
           <span v-else class="muted" style="font-size:12px">
-            已就绪 · 文件将由浏览器直传对象存储并自动校验
+            已就绪 · 上传完成后请前往「服务器目录导入」继续后续导入
           </span>
           <div class="row" style="gap:8px">
             <a-button @click="emit('close')">取消</a-button>
             <a-button type="primary" :loading="submitting" :disabled="!canCreate" @click="submitCreate">
-              {{ mode === 'umi_server' ? '提交校验' : '开始上传并校验' }}
+              {{ mode === 'umi_server' ? '提交校验' : '开始上传' }}
             </a-button>
           </div>
         </div>
@@ -1058,13 +1072,21 @@ const itemCols = [
           :message="`已自动忽略 ${skippedFiles.length} 个系统/隐藏文件（如 .DS_Store / Thumbs.db）`"
         />
 
-        <!-- uploading：直传进度 -->
+        <!-- uploading：直传进度 / 上传完成提示 -->
         <div v-if="job.status === 'uploading'" class="imp-stage-card">
+          <a-alert
+            v-if="uploadDone"
+            type="success"
+            show-icon
+            style="margin-bottom:12px"
+            message="本地目录上传完成"
+            description="文件已上传至服务器，请前往「服务器目录导入」刷新目录并进行后续的位姿解算与导入。"
+          />
           <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <b>文件直传进度</b>
+            <b>{{ uploadDone ? '上传已完成' : '文件直传进度' }}</b>
             <span class="mono muted">{{ fmtBytes(uploadedBytes) }} / {{ fmtBytes(totalUploadBytes) }}</span>
           </div>
-          <a-progress :percent="uploadPercent" status="active" />
+          <a-progress :percent="uploadDone ? 100 : uploadPercent" :status="uploadDone ? 'success' : 'active'" />
           <div v-if="pickedFiles.length" class="imp-file-list" style="margin-top:10px">
             <div v-for="f in pickedFiles" :key="f.name" class="imp-file-row">
               <span class="mono cell-ellipsis" :title="f.name">{{ f.name }}</span>
@@ -1080,21 +1102,27 @@ const itemCols = [
             type="warning"
             show-icon
             style="margin-top:10px"
-            message="页面刷新后浏览器无法保留原文件对象，如需继续请重新发起导入，或点击下方放弃此记录。"
+            message="页面刷新后浏览器无法保留原文件对象，如需继续请重新发起上传，或点击下方放弃此记录。"
           />
           <div class="imp-footer" style="margin-top:14px">
-            <a-button danger :loading="abandoning" :disabled="uploading || !mayOperate" @click="doAbandon">放弃导入</a-button>
-            <div class="row" style="gap:8px">
-              <a-button
-                v-if="pickedFiles.length"
-                type="primary"
-                :loading="uploading || submitting"
-                :disabled="!mayOperate"
-                @click="retryFailedUploads"
-              >
-                {{ pickedFiles.some((f) => f.status !== 'done') ? '重试失败文件并校验' : '提交校验' }}
-              </a-button>
-            </div>
+            <template v-if="uploadDone">
+              <a-button @click="emit('close')">关闭</a-button>
+              <a-button type="primary" @click="goToServerImport">前往服务器目录导入</a-button>
+            </template>
+            <template v-else>
+              <a-button danger :loading="abandoning" :disabled="uploading || !mayOperate" @click="doAbandon">放弃导入</a-button>
+              <div class="row" style="gap:8px">
+                <a-button
+                  v-if="pickedFiles.length && pickedFiles.some((f) => f.status !== 'done')"
+                  type="primary"
+                  :loading="uploading || submitting"
+                  :disabled="!mayOperate"
+                  @click="retryFailedUploads"
+                >
+                  重试失败文件
+                </a-button>
+              </div>
+            </template>
           </div>
         </div>
 
