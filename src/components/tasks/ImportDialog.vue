@@ -701,13 +701,13 @@ function openExistingJob(id: number) {
 }
 
 const recCols = [
-  { title: '选择', key: 'pick', width: 56, align: 'center' as const },
-  { title: '录制目录', key: 'dir', width: 165, ellipsis: true },
-  { title: '状态', key: 'state', width: 90, align: 'center' as const },
-  { title: '设备 / 位姿', key: 'devices', width: 140, ellipsis: true },
-  { title: '时长', key: 'duration', width: 80, align: 'right' as const },
-  { title: '体量 / 文件', key: 'size', width: 115 },
-  { title: '说明 / 操作', key: 'info' },
+  { title: '选择', key: 'pick', width: 48, align: 'center' as const },
+  { title: '录制目录', key: 'dir', width: 152, ellipsis: true },
+  { title: '状态', key: 'state', width: 86, align: 'center' as const },
+  { title: '设备 / 位姿', key: 'devices', width: 112, ellipsis: true },
+  { title: '时长', key: 'duration', width: 72, align: 'right' as const },
+  { title: '体量 / 文件', key: 'size', width: 108 },
+  { title: '说明 / 操作', key: 'info', ellipsis: true },
 ]
 
 const itemCols = [
@@ -964,27 +964,26 @@ const itemCols = [
                       </template>
                       <template v-else-if="record.state === 'ready' && !record.has_trajectory">
                         <div class="imp-vio-row">
-                          <span
+                          <a-tooltip
                             v-if="record.vio && (record.vio.state === 'failed' || record.vio.state === 'timeout')"
-                            class="cell-ellipsis"
-                            style="color:var(--crit);font-size:12px;max-width:130px"
                             :title="record.vio.error_msg || '位姿解算失败'"
                           >
-                            {{ record.vio.state === 'timeout' ? '解算超时' : '解算失败' }}
-                          </span>
+                            <span class="imp-vio-fail">
+                              {{ record.vio.state === 'timeout' ? '解算超时' : '解算失败' }}
+                            </span>
+                          </a-tooltip>
                           <span v-else-if="!vioEnabled && record.messages?.length" class="cell-ellipsis" style="color:#ffc15c" :title="record.messages.join('；')">
                             {{ record.messages.join('；') }}
                           </span>
                           <a-button
                             v-if="vioEnabled"
                             size="small"
-                            type="primary"
-                            ghost
+                            type="link"
+                            class="imp-vio-btn"
                             :loading="Boolean(vioBusyDirs[record.dir])"
                             :disabled="!mayOperate"
                             @click="runVio([record.dir])"
                           >
-                            <AppIcon name="bolt" size="sm" />
                             {{ record.vio && (record.vio.state === 'failed' || record.vio.state === 'timeout') ? '重试解算' : '解算位姿' }}
                           </a-button>
                         </div>
@@ -1516,8 +1515,18 @@ const itemCols = [
 .imp-vio-row {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
+  white-space: nowrap;
+}
+.imp-vio-fail {
+  color: var(--crit);
+  font-size: 12px;
+  cursor: help;
+}
+.imp-vio-btn {
+  padding: 0 2px !important;
+  height: auto !important;
+  font-size: 12.5px;
 }
 .imp-rec-table :deep(tr.imp-row-solving) {
   background:
