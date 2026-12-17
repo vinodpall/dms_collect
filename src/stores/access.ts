@@ -95,7 +95,7 @@ function mapApiUser(u: UserItem): UserRow {
     phone: u.phone || '',
     email: u.email || '',
     on: !!u.is_active,
-    last: u.last_login_at ? u.last_login_at.replace('T', ' ').slice(0, 16) : '',
+    last: u.last_login_at ? u.last_login_at.replace('T', ' ').slice(0, 19) : '',
     lastIp: u.last_login_ip || '',
     created: u.created_at ? u.created_at.replace('T', ' ').slice(0, 16) : '',
     pwd: null,

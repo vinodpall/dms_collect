@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -199,17 +199,32 @@ async function remove(u: UserRow) {
   }
 }
 
-const columns = [
+// 侧栏折叠也会改变表格宽度，按卡片的可用空间合并相关字段。
+const userCard = ref<HTMLElement>()
+const tableWidth = ref(0)
+let resizeObserver: ResizeObserver | undefined
+onMounted(() => {
+  if (!userCard.value) return
+  resizeObserver = new ResizeObserver(([entry]) => { tableWidth.value = entry.contentRect.width })
+  resizeObserver.observe(userCard.value)
+})
+onBeforeUnmount(() => resizeObserver?.disconnect())
+
+const compact = computed(() => tableWidth.value < 1200)
+const narrow = computed(() => tableWidth.value < 940)
+const stacked = computed(() => tableWidth.value < 720)
+const columns = computed(() => [
   { title: '用户', key: 'user', ellipsis: true },
-  { title: '账号', key: 'account', width: 108, ellipsis: true },
-  { title: '角色', key: 'role', width: 110, ellipsis: true },
-  { title: '部门', key: 'dept', ellipsis: true },
-  { title: '联系电话', key: 'phone', width: 122, ellipsis: true },
-  { title: '邮箱', key: 'email', ellipsis: true },
-  { title: '最近登录', key: 'last', width: 140, ellipsis: true },
-  { title: '状态', key: 'on', width: 104, align: 'center' as const },
-  { title: '操作', key: 'act', width: 156, align: 'center' as const },
-]
+  { title: '账号', key: 'account', width: 108, ellipsis: true, visible: !compact.value },
+  { title: narrow.value ? '角色 / 部门' : '角色', key: 'role', width: narrow.value ? 112 : 124 },
+  { title: '部门', key: 'dept', ellipsis: true, visible: !narrow.value },
+  { title: '联系电话', key: 'phone', width: 124, ellipsis: true, visible: !compact.value },
+  { title: '邮箱', key: 'email', ellipsis: true, visible: !compact.value },
+  { title: '联系方式', key: 'contact', ellipsis: true, visible: compact.value && !stacked.value },
+  { title: '最近登录', key: 'last', width: narrow.value ? 110 : 188 },
+  { title: '状态', key: 'on', width: stacked.value ? 64 : narrow.value ? 108 : 120, align: 'center' as const },
+  { title: '操作', key: 'act', width: stacked.value ? 96 : narrow.value ? 176 : 188, align: 'center' as const },
+].filter((column) => column.visible !== false))
 </script>
 
 <template>
@@ -218,7 +233,7 @@ const columns = [
   </PageHead>
   <div v-if="!mayEdit" class="callout info"><AppIcon name="lock" /><span>当前角色只有查看权限，如需调整请联系系统管理员。</span></div>
 
-  <div class="card">
+  <div ref="userCard" class="card user-card" :class="{ stacked }">
     <div class="toolbar">
       <a-select v-model:value="st.role" style="width:150px" aria-label="按角色筛选" :options="[{ value: 'all', label: '全部角色' }, ...roleOpts]" />
       <a-select
@@ -250,15 +265,20 @@ const columns = [
       }"
     >
       <template #bodyCell="{ column, record }">
-        <span v-if="column.key === 'user'" class="u-name" :title="record.name">
-          <span class="cell-ellipsis">{{ record.name }}</span><em v-if="record.id === session.uid" class="u-me">当前</em>
-        </span>
+        <template v-if="column.key === 'user'">
+          <span class="u-name" :title="record.name">
+            <span class="cell-ellipsis">{{ record.name }}</span><em v-if="record.id === session.uid" class="u-me">当前</em>
+          </span>
+          <span v-if="compact" class="mono muted cell-ellipsis" :title="record.u">{{ record.u }}</span>
+        </template>
         <span v-else-if="column.key === 'account'" class="mono cell-ellipsis" :title="record.u">{{ record.u }}</span>
-        <StatusBadge v-else-if="column.key === 'role'" :kind="access.roleMap[record.role]?.all ? 'info' : ''" :text="roleName(record.role)" />
+        <template v-else-if="column.key === 'role'">
+          <StatusBadge class="u-role" :kind="access.roleMap[record.role]?.all ? 'info' : ''" :text="roleName(record.role)" />
+          <span v-if="narrow" class="muted cell-ellipsis" :title="record.dept">{{ record.dept || '—' }}</span>
+        </template>
         <span v-else-if="column.key === 'dept'" class="muted cell-ellipsis" :title="record.dept || ''">{{ record.dept || '—' }}</span>
-        <span v-else-if="column.key === 'phone'" class="mono muted cell-ellipsis" :title="record.phone || ''">{{ record.phone || '—' }}</span>
-        <span v-else-if="column.key === 'email'" class="mono muted cell-ellipsis" :title="record.email || ''">{{ record.email || '—' }}</span>
-        <span v-else-if="column.key === 'last'" class="muted cell-ellipsis" :title="record.last || ''">{{ record.last || '—' }}</span>
+        <span v-else-if="column.key === 'phone' || column.key === 'email'" class="mono muted cell-ellipsis" :title="record[column.key]">{{ record[column.key] || '—' }}</span>
+        <span v-else-if="column.key === 'last'" class="muted num u-login">{{ record.last || '—' }}</span>
         <div v-else-if="column.key === 'on'" class="u-status-cell">
           <a-switch size="small" :checked="record.on" :disabled="!mayEdit || record.id === session.uid" :aria-label="'启用 ' + record.name" @change="(v: boolean) => toggle(record as UserRow, v)" />
           <span :class="record.on ? '' : 'muted'">{{ record.on ? '启用' : '停用' }}</span>
@@ -271,6 +291,11 @@ const columns = [
           <a-button size="small" type="link" :disabled="!mayEdit" :title="dis" @click="resetPwd(record as UserRow)">重置密码</a-button>
           <a-button size="small" type="link" danger :disabled="!mayEdit || record.id === session.uid" :title="dis" @click="remove(record as UserRow)">删除</a-button>
         </div>
+        <template v-if="column.key === 'contact' || (stacked && column.key === 'user')">
+          <span v-if="record.phone" class="mono cell-ellipsis" :title="record.phone">{{ record.phone }}</span>
+          <span v-if="record.email" class="mono muted cell-ellipsis" :title="record.email">{{ record.email }}</span>
+          <span v-if="!stacked && !record.phone && !record.email" class="muted">—</span>
+        </template>
       </template>
       <template #emptyText><EmptyState icon="users" title="没有匹配的用户" desc="调整搜索词或筛选条件后再试" /></template>
     </a-table>
@@ -306,8 +331,21 @@ const columns = [
 </template>
 
 <style scoped>
-.u-name { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; }
-.u-me { flex: none; font-style: normal; margin-left: 6px; padding: 0 6px; border-radius: 3px; font-size: 11px; background: var(--accent-soft); color: var(--accent-text); }
+.user-card { container-type: inline-size; }
+.u-login { white-space: normal; word-break: keep-all; }
+.u-role { max-width: 100%; white-space: normal; height: auto; min-height: 22px; overflow-wrap: anywhere; }
+.u-role::before { flex: none; }
+@container (max-width: 1299px) {
+  .user-card :deep(.ant-table-wrapper .ant-table-thead > tr > th),
+  .user-card :deep(.ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row) > td) {
+    padding-inline: 8px !important;
+  }
+}
+.stacked .act-links, .stacked .u-status-cell { flex-direction: column; gap: 0; }
+.stacked .u-status-flag:empty { display: none; }
+.u-name { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; }
+.u-name .cell-ellipsis { width: auto; max-width: 100%; }
+.u-me { flex: none; font-style: normal; padding: 0 6px; border-radius: 3px; font-size: 11px; background: var(--accent-soft); color: var(--accent-text); }
 .u-status-cell { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
 .u-status-flag { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; }
 .u-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
