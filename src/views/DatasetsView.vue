@@ -10,10 +10,14 @@ import { copyToClipboard } from '@/utils'
 import type { BadgeKind } from '@/constants'
 
 const DEFAULT_FORMATS: ExportFormatOut[] = [
-  { value: 'lerobot', label: 'LeRobot v3.0 (ACT)', enabled: true },
-  { value: 'hdf5', label: 'robomimic HDF5 (DP)', enabled: true },
-  { value: 'mcap', label: 'ROS 2 MCAP', enabled: true },
+  { value: 'lerobot', label: 'LeRobot v3.0', enabled: true },
+  { value: 'hdf5', label: 'robomimic HDF5', enabled: true },
+  { value: 'mcap', label: 'MCAP', enabled: true },
 ]
+
+function formatName(label: string, value: ExportFormat) {
+  return label.replace(/[（(][^()（）]*[）)]/g, '').replace(/\s+/g, ' ').trim() || value.toUpperCase()
+}
 
 const options = ref<DatasetOptionOut[]>([])
 const optionsLoading = ref(false)
@@ -37,16 +41,14 @@ const formatList = computed<ExportFormatOut[]>(() =>
 const formatOpts = computed(() =>
   formatList.value.map((f) => ({
     value: f.value,
-    label: f.enabled ? f.label : `${f.label}（未开启）`,
+    label: formatName(f.label, f.value) + (f.enabled ? '' : ' · 未开启'),
     disabled: !f.enabled,
   }))
 )
-const activeFormatLabel = computed(
-  () =>
-    exportStatus.value?.format_label ||
-    formatList.value.find((f) => f.value === activeFormat.value)?.label ||
-    String(activeFormat.value).toUpperCase()
-)
+const activeFormatLabel = computed(() => {
+  const label = exportStatus.value?.format_label || formatList.value.find((f) => f.value === activeFormat.value)?.label
+  return formatName(label || '', activeFormat.value)
+})
 const exportEnabled = computed(() => exportStatus.value?.enabled !== false)
 const allItems = computed(() => exportStatus.value?.items || [])
 const exportableItems = computed(() => allItems.value.filter((it) => it.exportable))
@@ -154,8 +156,9 @@ function getRemark(r: ExportItemOut): { kind: 'err' | 'info' | 'warn' | ''; text
   if (r.error_msg) {
     return { kind: 'err', text: r.error_msg, full: r.error_msg }
   }
-  if ((r.state === 'running' || r.state === 'queued') && r.progress_text) {
-    return { kind: 'info', text: r.progress_text, full: r.progress_text }
+  const step = r.progress_text?.trim()
+  if ((r.state === 'running' || r.state === 'queued') && step && step !== r.state_label) {
+    return { kind: 'info', text: step, full: step }
   }
   if (r.messages && r.messages.length) {
     const text = r.messages.length > 1 ? `${r.messages[0]}（共 ${r.messages.length} 条提示）` : r.messages[0]
@@ -385,20 +388,18 @@ onBeforeUnmount(() => {
           <span class="ds-file-name" :title="record.file_name">{{ record.file_name }}</span>
         </template>
 
-        <!-- 导出状态：统一单行胶囊，进行中时内置底边进度条 -->
-        <div v-else-if="column.key === 'state'" class="ds-state-cell">
-          <div v-if="record.state === 'running' || record.state === 'queued'" class="ds-prog-pill">
-            <span class="ds-prog-pill-top">
-              <i class="ds-prog-dot" />
+        <template v-else-if="column.key === 'state'">
+          <div v-if="record.state === 'running'" class="ds-progress">
+            <div class="ds-progress-label">
               <span>{{ record.state_label }}</span>
-              <b class="mono">{{ record.progress || 0 }}%</b>
-            </span>
-            <span class="ds-prog-pill-bar">
-              <span class="ds-prog-pill-fill" :style="{ width: `${Math.min(100, Math.max(0, record.progress || 0))}%` }" />
-            </span>
+              <span class="num">{{ record.progress || 0 }}%</span>
+            </div>
+            <div class="progress" aria-hidden="true">
+              <i :style="{ width: Math.min(100, Math.max(0, record.progress || 0)) + '%' }" />
+            </div>
           </div>
           <StatusBadge v-else :kind="stateKind(record.state)" :text="record.state_label" />
-        </div>
+        </template>
 
         <!-- 标注情况 -->
         <template v-else-if="column.key === 'labeled'">
@@ -512,54 +513,21 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.ds-state-cell {
-  display: flex;
-  justify-content: center;
-  align-items: center;
+.ds-progress {
+  display: grid;
+  gap: 4px;
 }
-.ds-prog-pill {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 102px;
-  padding: 3px 8px 4px;
-  border-radius: 5px;
-  background: rgba(46, 211, 230, 0.12);
-  border: 1px solid rgba(46, 211, 230, 0.34);
-}
-.ds-prog-pill-top {
+.ds-progress-label {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 5px;
-  font-size: 11.5px;
-  line-height: 1.2;
-  color: #8BEFFF;
+  align-items: center;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
 }
-.ds-prog-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-}
-.ds-prog-pill-top b {
-  font-weight: 600;
-  font-size: 11px;
-}
-.ds-prog-pill-bar {
-  display: block;
-  width: 100%;
+.ds-progress .progress {
   height: 3px;
-  border-radius: 2px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.ds-prog-pill-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.3s ease;
 }
 
 .ds-tag {
@@ -631,6 +599,6 @@ onBeforeUnmount(() => {
   color: #FFD996;
 }
 .ds-remark.info {
-  color: #8BEFFF;
+  color: var(--accent-text);
 }
 </style>
