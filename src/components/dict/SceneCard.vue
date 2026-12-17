@@ -3,7 +3,6 @@ import { computed, ref } from 'vue'
 import type { SceneItem } from '@/api'
 import { MODES } from '@/constants'
 import AppIcon from '@/components/AppIcon.vue'
-import SceneModeArt from './SceneModeArt.vue'
 
 const props = defineProps<{ scene: SceneItem; wordCount: number; editable: boolean }>()
 defineEmits<{ toggle: []; edit: []; words: [] }>()
@@ -18,16 +17,15 @@ const summarizeSpecs = computed(() => specs.value.length > 3 || specLabel.value.
 </script>
 
 <template>
-  <article class="card scene-card" :data-mode="scene.default_mode" :class="{ inactive: !scene.is_active }">
+  <article class="card scene-card">
     <header class="scene-head">
       <div class="scene-title">
         <h3>{{ scene.name }}</h3>
-        <div class="scene-meta">
-          <span class="tag">{{ MODES[scene.default_mode]?.name || scene.default_mode.toUpperCase() }}</span>
-          <span class="mono muted" :title="scene.code">{{ scene.code }}</span>
-        </div>
+        <span class="mono muted" :title="scene.code">{{ scene.code }}</span>
       </div>
-      <SceneModeArt class="scene-art" :mode="scene.default_mode" />
+      <span class="tag" :class="scene.is_active && (scene.default_mode === 'umi' ? 'good' : 'info')">
+        {{ MODES[scene.default_mode]?.name || scene.default_mode.toUpperCase() }}
+      </span>
     </header>
 
     <dl class="scene-stats">
@@ -84,47 +82,28 @@ const summarizeSpecs = computed(() => specs.value.length > 3 || specLabel.value.
 </template>
 
 <style scoped>
-.scene-card {
-  --ink: var(--accent-text);
-  --wash: var(--accent-soft);
-  container-type: inline-size;
-}
-.scene-card[data-mode="umi"] { --ink: var(--good); --wash: var(--good-soft); }
-.scene-card.inactive { --ink: var(--muted); --wash: var(--surface-3); }
+.scene-card { container-type: inline-size; }
 .scene-head {
-  position: relative;
   display: flex;
   align-items: center;
-  min-height: 118px;
-  padding: 18px 20px;
-  border-radius: inherit;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-  background: linear-gradient(105deg, transparent 30%, var(--wash));
-  overflow: hidden;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 0;
 }
-.scene-head::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: linear-gradient(var(--ink) 1px, transparent 1px), linear-gradient(90deg, var(--ink) 1px, transparent 1px);
-  background-size: 18px 18px;
-  mask-image: linear-gradient(90deg, transparent 36%, black);
-  opacity: .1;
+.scene-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  overflow-wrap: anywhere;
 }
-.scene-title { position: relative; width: 59%; min-width: 0; }
 .scene-title h3 {
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.45;
   font-weight: 600;
   color: var(--title);
-  overflow-wrap: anywhere;
 }
-.scene-meta, .scene-actions, dt, .scene-words { display: flex; align-items: center; }
-.scene-meta { margin-top: 10px; gap: 10px; flex-wrap: wrap; }
-.scene-meta .mono { overflow-wrap: anywhere; }
-.scene-meta .tag { color: var(--ink); background: var(--wash); font-weight: 500; }
-.scene-art { position: absolute; right: 3%; width: 39%; max-width: 206px; color: var(--ink); }
+.scene-actions, dt, .scene-words { display: flex; align-items: center; }
 dl, dd { margin: 0; }
 .scene-stats { display: grid; grid-template-columns: 1fr .92fr 1.22fr; padding: 20px; }
 .scene-stats > div { min-width: 0; }
@@ -147,8 +126,7 @@ small { font-size: 13px; font-weight: 400; }
 .scene-guide dd { margin: 5px 0 0 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .scene-guide dd + dt { margin-top: 14px; }
 @container (max-width: 430px) {
-  .scene-head { padding: 16px; min-height: 104px; }
-  .scene-title h3 { font-size: 16px; }
+  .scene-head { padding: 16px 16px 0; }
   .scene-stats { padding: 16px; }
   .scene-stats > div + div { padding-left: 10px; }
   .scene-stats dd { font-size: 14px; }
