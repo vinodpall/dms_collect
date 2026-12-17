@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import SceneCard from '@/components/dict/SceneCard.vue'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -248,6 +249,9 @@ const paginatedScenes = computed(() => {
 watch([tab, scen, q], () => { itemPage.value = 1 })
 watch([logOp, logBy, logQ], () => { logPage.value = 1 })
 watch([sceneSearch, sceneStatus], () => { scenePage.value = 1 })
+watch(() => sceneList.value.length, (count) => {
+  scenePage.value = Math.min(scenePage.value, Math.max(1, Math.ceil(count / scenePageSize)))
+})
 
 const modeOpts = Object.entries(MODES).map(([value, m]) => ({
   value,
@@ -379,8 +383,19 @@ async function toggleSceneStatus(s: SceneItem) {
   }
 }
 
-function wordCountOfScene(sceneKey: string) {
-  return dict.items.filter((x) => x.scen === sceneKey).length
+const sceneWordCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const item of dict.items) counts.set(item.scen, (counts.get(item.scen) || 0) + 1)
+  return counts
+})
+
+function showSceneWords(sceneKey: ScenKey) {
+  scen.value = sceneKey
+  tab.value = 'all'
+  q.value = ''
+  itemPage.value = 1
+  view.value = 'list'
+  mainTab.value = 'dict'
 }
 </script>
 
@@ -424,6 +439,19 @@ function wordCountOfScene(sceneKey: string) {
       </a-button>
     </template>
     <template v-else>
+      <a-select
+        v-model:value="sceneStatus"
+        style="width:120px"
+        aria-label="按状态筛选"
+        :options="[
+          { value: 'all', label: '全部状态' },
+          { value: 'active', label: '已启用' },
+          { value: 'disabled', label: '已停用' },
+        ]"
+      />
+      <a-input v-model:value="sceneSearch" class="scene-search" allow-clear placeholder="搜索场景名称或代号" title="支持名称、短名、标识和文件代号" aria-label="搜索采集场景">
+        <template #prefix><AppIcon name="search" /></template>
+      </a-input>
       <a-button
         type="primary"
         :disabled="!session.isAdmin"
@@ -573,89 +601,33 @@ function wordCountOfScene(sceneKey: string) {
 
   <!-- ================= 采集场景管理视图 ================= -->
   <template v-else-if="mainTab === 'scenes'">
-    <div class="card">
-      <div class="toolbar">
-        <a-select
-          v-model:value="sceneStatus"
-          style="width:140px"
-          aria-label="按状态筛选"
-          :options="[
-            { value: 'all', label: '全部状态' },
-            { value: 'active', label: '已启用' },
-            { value: 'disabled', label: '已停用' },
-          ]"
-        />
-        <a-input v-model:value="sceneSearch" class="grow" allow-clear placeholder="搜索场景名称、短名、标识或文件代号" aria-label="搜索采集场景">
-          <template #prefix><AppIcon name="search" /></template>
-        </a-input>
-      </div>
-
-      <div v-if="paginatedScenes.length" class="scenes-grid">
-        <div v-for="s in paginatedScenes" :key="s.id" class="scene-card" :class="{ disabled: !s.is_active }">
-          <div class="sc-header">
-            <div class="sc-title-wrap">
-              <h3 class="sc-name">{{ s.name }}</h3>
-              <span class="mono sc-code">{{ s.code }}</span>
-            </div>
-            <div class="sc-actions">
-              <a-switch
-                size="small"
-                :checked="s.is_active"
-                :disabled="!session.isAdmin"
-                title="启用/停用场景"
-                @change="toggleSceneStatus(s)"
-              />
-              <a-button size="small" type="link" :disabled="!session.isAdmin" @click="openEditScene(s)">编辑</a-button>
-            </div>
-          </div>
-
-          <div class="sc-meta-row">
-            <div class="sc-badge">
-              <span class="tag" :class="s.default_mode === 'vr' ? 'info' : 'good'">
-                {{ MODES[s.default_mode as ModeKey]?.name || s.default_mode.toUpperCase() }}
-              </span>
-            </div>
-            <div class="sc-stat-pill">
-              <AppIcon name="clock" style="margin-right:4px;font-size:12px" />
-              <span>标准时长: <b>{{ s.dur_min_s }} ~ {{ s.dur_max_s }}s</b></span>
-            </div>
-            <div class="sc-stat-pill">
-              <AppIcon name="tag" style="margin-right:4px;font-size:12px" />
-              <span>专属词条: <b>{{ wordCountOfScene(s.scene_key) }} 个</b></span>
-            </div>
-          </div>
-
-          <div class="sc-section">
-            <div class="sc-label">工装复位与就位规范</div>
-            <div class="sc-desc">{{ s.reset_desc || '暂无复位说明' }}</div>
-          </div>
-
-          <div v-if="s.lang_template" class="sc-section">
-            <div class="sc-label">语言提示模板</div>
-            <div class="sc-desc mono" style="font-size:12px;color:var(--accent)">{{ s.lang_template }}</div>
-          </div>
-
-          <div v-if="s.specs && s.specs.length" class="sc-section" style="margin-bottom:0">
-            <div class="sc-label">适配工件规格尺寸</div>
-            <div class="sc-specs">
-              <span v-for="sp in s.specs" :key="sp" class="spec-tag">{{ sp }}寸</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <EmptyState v-else icon="grid" title="暂无采集场景" desc="请检查筛选条件或点击右上角新增场景" style="padding:32px 16px" />
-
-      <div class="grid-pager">
-        <a-pagination
-          v-model:current="scenePage"
-          :total="sceneList.length"
-          :page-size="scenePageSize"
-          :show-size-changer="false"
-          :hide-on-single-page="false"
-          :show-total="(total: number) => `共 ${total} 个场景`"
-        />
-      </div>
+    <div v-if="paginatedScenes.length" class="scenes-grid">
+      <SceneCard
+        v-for="s in paginatedScenes"
+        :key="s.id"
+        :scene="s"
+        :word-count="sceneWordCounts.get(s.scene_key) || 0"
+        :editable="session.isAdmin"
+        @toggle="toggleSceneStatus(s)"
+        @edit="openEditScene(s)"
+        @words="showSceneWords(s.scene_key)"
+      />
     </div>
+    <div v-else class="card">
+      <EmptyState v-if="sceneSearch || sceneStatus !== 'all'" icon="search" title="没有匹配的场景">
+        <a-button @click="sceneSearch = ''; sceneStatus = 'all'">清空筛选</a-button>
+      </EmptyState>
+      <EmptyState v-else icon="grid" title="暂无采集场景" :desc="session.isAdmin ? '点击右上角新增场景' : ''" />
+    </div>
+    <a-pagination
+      v-if="sceneList.length > scenePageSize"
+      v-model:current="scenePage"
+      class="scene-pager"
+      :total="sceneList.length"
+      :page-size="scenePageSize"
+      :show-size-changer="false"
+      :show-total="(total: number) => `共 ${total} 个场景`"
+    />
   </template>
 
   <!-- 词条编辑弹窗 -->
@@ -781,96 +753,15 @@ function wordCountOfScene(sceneKey: string) {
 .alias { display: inline-block; font-size: 11px; padding: 0 6px; margin: 1px 3px 1px 0; border-radius: 4px; background: var(--surface-3); color: var(--muted); }
 .ver { flex: none; font-size: 12px; padding: 1px 6px; height: 20px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
 
+.scene-search { width: clamp(224px, 22vw, 320px); max-width: 100%; }
 .scenes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(clamp(30%, 364px, 100%), 1fr));
+  align-items: start;
   gap: 16px;
-  padding: 16px;
 }
-.scene-card {
-  background: var(--surface-2, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  transition: all 0.2s ease;
-}
-.scene-card:hover {
-  border-color: rgba(38, 198, 218, 0.4);
-}
-.scene-card.disabled {
-  opacity: 0.55;
-  filter: grayscale(0.6);
-}
-.sc-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-}
-.sc-title-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.sc-name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-}
-.sc-code {
-  font-size: 11.5px;
-  color: var(--accent);
-}
-.sc-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.sc-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.sc-stat-pill {
-  display: inline-flex;
-  align-items: center;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--surface-3);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-.sc-section {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.sc-label {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.sc-desc {
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--text);
-}
-.sc-specs {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.spec-tag {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--surface-3);
-  color: var(--accent);
-  border: 1px solid var(--line);
-}
+.scenes-grid:has(> :only-child) { max-width: 700px; }
+.scene-pager { align-self: flex-end; }
 .range-box {
   display: flex;
   align-items: center;
