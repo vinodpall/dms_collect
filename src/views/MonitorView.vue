@@ -208,7 +208,7 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 
     <div class="card kpi" style="cursor:default">
       <span class="k">产线辊道控制器</span>
-      <span class="v" style="font-size:24px">{{ conveyorSummary.text }}</span>
+      <span class="v">{{ conveyorSummary.text }}</span>
       <span class="d">
         <span class="dot-s" :class="conveyorSummary.kind" />{{ conveyorSummary.sub }}
       </span>
@@ -354,7 +354,7 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
           </a-button>
         </div>
         <div class="card-body">
-          <div v-if="recentEpisodes.length" class="list-i">
+          <div v-if="recentEpisodes.length" class="list-i mon-episodes">
             <button
               v-for="ep in recentEpisodes"
               :key="ep.id"
@@ -363,7 +363,7 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
               @click="activeEpisodeId = ep.id"
             >
               <span class="grow">
-                <span class="tt mono" style="display:block;font-size:12.5px">{{ ep.file_name }}</span>
+                <span class="tt mono" :title="ep.file_name">{{ ep.file_name }}</span>
                 <span class="ss">{{ ep.scene_name || '未分场景' }} · {{ fmtDurMs(ep.duration_ms) }} · {{ fmtBytes(ep.size_bytes) }}</span>
               </span>
               <StatusBadge :kind="verdictBadge(ep.verdict).kind" :text="verdictBadge(ep.verdict).text" />
@@ -394,6 +394,11 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 </style>
 
 <style scoped>
+/* 与数据看板的管线阶段数值保持一致，数字和文字状态共用同一行高。 */
+.mon-kpis .v {
+  font-size: 22px;
+  line-height: 1.2;
+}
 .mon-side {
   display: flex;
   flex-direction: column;
@@ -481,6 +486,14 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   padding-inline: 6px;
   transition: background-color 0.15s;
 }
+.mon-ep-item .grow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  line-height: 1.35;
+}
+.mon-ep-item .tt { font-size: inherit; }
+.mon-ep-item .ss { font-size: 13px; }
 .mon-ep-item:hover {
   background: var(--surface-2);
 }
@@ -578,8 +591,15 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   .mon-side :deep(.empty) { font-size: 13px; gap: 4px; }
   .mon-side :deep(.empty .ico) { width: 36px; height: 36px; }
   .mon-side .li { padding-block: 6px; }
-  .mon-ep-item .grow { line-height: 1.35; }
-  .mon-ep-item .ss { display: block; }
+  /* 记录较少时沿用普通双行列表的间距，空间不足时只收紧行间留白。 */
+  .mon-episodes {
+    display: grid;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(max-content, 64px);
+    align-content: start;
+  }
+  .mon-side .li.mon-ep-item { padding-block: 2px; }
   .mon-live .card-head, .mon-live .row { flex-wrap: wrap; }
   .mon-live-grid { height: 100%; grid-auto-rows: minmax(96px, 1fr); }
   .mon-live-tile { aspect-ratio: auto; min-height: 0; }
@@ -587,7 +607,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 @media (min-width: 1000px) and (min-height: 560px) and ((max-height: 800px) or (max-width: 1280px)) {
   .mon-kpis { gap: 12px; }
   .mon-kpis .kpi { padding: 10px 12px; gap: 3px; }
-  .mon-kpis .v { font-size: 24px; }
   .mon-main .card-head { padding: 10px 12px 4px; }
   .mon-main .card-body { padding: 4px 12px 8px; }
   .mon-side .li { padding-block: 4px; }
