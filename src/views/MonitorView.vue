@@ -185,7 +185,7 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   </PageHead>
 
   <!-- 顶部硬件链路状态概览 -->
-  <div class="grid g4">
+  <div class="grid g4 mon-kpis">
     <div class="card kpi" style="cursor:default">
       <span class="k">采集工位在线</span>
       <span class="v num">{{ onlineStationCount }}<small>/ {{ stations.length }} 个</small></span>
@@ -224,43 +224,43 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
     </div>
   </div>
 
-  <!-- 态 A：有实时采集推流时展示多画面监控视窗 -->
-  <div v-if="activeStationStream" class="card">
-    <div class="card-head">
-      <div class="row" style="gap:10px">
-        <StatusBadge kind="info" text="实时采集中" />
-        <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
+  <div class="grid g-main mon-main">
+    <!-- 态 A：有实时采集推流时展示多画面监控视窗 -->
+    <div v-if="activeStationStream" class="card mon-live">
+      <div class="card-head">
+        <div class="row" style="gap:10px">
+          <StatusBadge kind="info" text="实时采集中" />
+          <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
+        </div>
+        <div class="row" style="gap:10px">
+          <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
+          <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
+            <a-radio-button value="grid22">四宫格</a-radio-button>
+            <a-radio-button value="pip">主辅画中画</a-radio-button>
+            <a-radio-button value="single">单路特写</a-radio-button>
+          </a-radio-group>
+        </div>
       </div>
-      <div class="row" style="gap:10px">
-        <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
-        <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
-          <a-radio-button value="grid22">四宫格</a-radio-button>
-          <a-radio-button value="pip">主辅画中画</a-radio-button>
-          <a-radio-button value="single">单路特写</a-radio-button>
-        </a-radio-group>
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="mon-live-grid" :class="`mode-${layoutMode}`">
-        <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
-          <div class="mon-live-head">
-            <span>{{ ch.name }}</span>
-            <span class="mono">{{ ch.fps_or_hz }}</span>
+      <div class="card-body">
+        <div class="mon-live-grid" :class="`mode-${layoutMode}`">
+          <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
+            <div class="mon-live-head">
+              <span>{{ ch.name }}</span>
+              <span class="mono">{{ ch.fps_or_hz }}</span>
+            </div>
+            <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
+            <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
           </div>
-          <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
-          <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
         </div>
       </div>
     </div>
-  </div>
 
-  <!-- 态 B（常态/非采集时段）：工位待机就绪矩阵 + 右侧硬件预警与最新入库核验 -->
-  <div class="grid g-main">
+    <!-- 工位就绪矩阵与右侧巡检、抽检面板 -->
     <div class="card">
       <div class="card-head">
         <div>
           <h2>工位就绪与通道巡检</h2>
-          <span class="sub">非采集时段展示各工位主机连通性、磁盘余量及下属传感器通道标定状态；启动采集后自动切入实时推流</span>
+          <span v-if="!activeStationStream" class="sub">非采集时段展示各工位主机连通性、磁盘余量及下属传感器通道标定状态；启动采集后自动切入实时推流</span>
         </div>
         <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
           管理工位与设备 <AppIcon name="right" size="sm" />
@@ -382,6 +382,16 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 
   <EpisodeDrawer :episode-id="activeEpisodeId" @close="activeEpisodeId = null" />
 </template>
+
+<style>
+/* 只限定监控页，随主内容区高度变化，保留窄屏的自然纵向布局。 */
+@media (min-width: 1000px) and (min-height: 560px) {
+  .cl-content > .page:has(> .mon-main) {
+    height: 100%;
+    gap: clamp(12px, 1.8vh, 20px);
+  }
+}
+</style>
 
 <style scoped>
 .mon-side {
@@ -517,5 +527,79 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   margin: auto;
   color: #8ea6be;
   font-size: 12.5px;
+}
+
+@media (min-width: 1000px) and (min-height: 560px) {
+  .mon-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .mon-main {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .mon-main:has(.mon-live) {
+    grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+  .mon-side {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    min-height: 0;
+    gap: 16px;
+  }
+  .mon-main .card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .mon-main .card-head {
+    flex: none;
+    padding: 14px 16px 8px;
+  }
+  .mon-main .card-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 6px 16px 12px;
+    overflow-wrap: anywhere;
+  }
+  .mon-main :deep(.empty) {
+    min-height: 100%;
+    padding: 0;
+    align-content: center;
+  }
+  .mon-side .card { flex: 1; }
+  .mon-side:has(.mon-ep-item) .card:first-child:has(.empty) {
+    flex: 0 0 clamp(158px, 32%, 250px);
+  }
+  .mon-side :deep(.empty) { font-size: 13px; gap: 4px; }
+  .mon-side :deep(.empty .ico) { width: 36px; height: 36px; }
+  .mon-side .li { padding-block: 6px; }
+  .mon-ep-item .grow { line-height: 1.35; }
+  .mon-ep-item .ss { display: block; }
+  .mon-live .card-head, .mon-live .row { flex-wrap: wrap; }
+  .mon-live-grid { height: 100%; grid-auto-rows: minmax(96px, 1fr); }
+  .mon-live-tile { aspect-ratio: auto; min-height: 0; }
+}
+@media (min-width: 1000px) and (min-height: 560px) and ((max-height: 800px) or (max-width: 1280px)) {
+  .mon-kpis { gap: 12px; }
+  .mon-kpis .kpi { padding: 10px 12px; gap: 3px; }
+  .mon-kpis .v { font-size: 24px; }
+  .mon-main .card-head { padding: 10px 12px 4px; }
+  .mon-main .card-body { padding: 4px 12px 8px; }
+  .mon-side .li { padding-block: 4px; }
+  .mon-side:has(.mon-ep-item) .card:first-child:has(.empty) {
+    flex-basis: clamp(130px, 28%, 158px);
+  }
+  .mon-side :deep(.empty) {
+    grid-template-columns: auto auto;
+    justify-content: center;
+  }
+  .mon-side :deep(.empty .ico) { width: 28px; height: 28px; justify-self: end; }
+  .mon-side :deep(.empty b) { justify-self: start; }
+  .mon-side :deep(.empty > span) { grid-column: 1 / -1; }
 }
 </style>
