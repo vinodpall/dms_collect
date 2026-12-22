@@ -297,7 +297,7 @@ watch(
       </nav>
 
       <div class="pp-top-r">
-        <ConveyorBar />
+        <ConveyorBar v-if="session.allowed('tasks') || session.allowed('monitor') || session.allowed('devices') || session.can('tasks')" />
         <button type="button" class="search-btn cl-search" aria-label="快速搜索跳转" @click="ui.paletteOpen = true">
           <AppIcon name="search" size="sm" />
           <span>快速跳转…</span>

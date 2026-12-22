@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
+import { useSession } from './session'
 import { systemApi, getToken, type SettingItem } from '@/api'
 
 export interface Cfg {
@@ -150,14 +151,19 @@ export const useSettings = defineStore('settings', () => {
     loaded.value = false
   }
 
+  function canAutoFetchSettings() {
+    const session = useSession()
+    return session.allowed('system')
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('dms:login', () => {
-      fetchSettings().catch(() => {})
+      if (canAutoFetchSettings()) fetchSettings().catch(() => {})
     })
     window.addEventListener('dms:logout', reset)
   }
 
-  if (getToken()) {
+  if (getToken() && canAutoFetchSettings()) {
     fetchSettings().catch((e) => console.warn('[settings] 加载系统设置失败', e))
   }
 

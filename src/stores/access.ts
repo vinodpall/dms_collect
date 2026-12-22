@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { useSession } from './session'
 import { ACTIONS, PAGE_META, ROLES, type PageKey, type RoleKey } from '@/constants'
 import {
   usersApi,
@@ -463,14 +464,19 @@ export const useAccess = defineStore('access', () => {
     permNodes.value = []
   }
 
+  function canAutoFetchAccess() {
+    const session = useSession()
+    return session.allowed('roles') || session.allowed('users')
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('dms:login', () => {
-      fetchRoles().catch(() => {})
+      if (canAutoFetchAccess()) fetchRoles().catch(() => {})
     })
     window.addEventListener('dms:logout', reset)
   }
 
-  if (getToken()) {
+  if (getToken() && canAutoFetchAccess()) {
     fetchRoles().catch((e) => console.warn('[access] 初始化角色失败', e))
   }
 

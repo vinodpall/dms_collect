@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { conveyorApi, getToken, type ConveyorStatusOut } from '@/api'
+import { ApiError, conveyorApi, getToken, type ConveyorStatusOut } from '@/api'
+import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
+
+const session = useSession()
+const canAccessConveyor = computed(
+  () => session.allowed('tasks') || session.allowed('monitor') || session.allowed('devices') || session.can('tasks'),
+)
 
 const status = ref<ConveyorStatusOut | null>(null)
 const fetchErr = ref('')
@@ -56,14 +62,23 @@ function applyStatus(next: ConveyorStatusOut) {
 
 let pollTimer = 0
 let inFlight = false
+let forbidden = false
 
 async function fetchStatus() {
-  if (!getToken() || inFlight) return
+  if (!getToken() || inFlight || forbidden || !canAccessConveyor.value) return
   inFlight = true
   try {
     const res = await conveyorApi.getStatus()
     if (res) applyStatus(res)
   } catch (err: any) {
+    if (err instanceof ApiError && (err.code === 403 || err.code === 40301)) {
+      forbidden = true
+      if (pollTimer) {
+        clearInterval(pollTimer)
+        pollTimer = 0
+      }
+      return
+    }
     fetchErr.value = err?.message || '无法连接流水线接口'
   } finally {
     inFlight = false

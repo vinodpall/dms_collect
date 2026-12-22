@@ -870,7 +870,7 @@ const itemCols = [
                   :columns="recCols"
                   :data-source="visibleLocalRecordings"
                   :custom-row="recCustomRow"
-                  :pagination="{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
+                  :pagination="{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
                 >
                   <template #bodyCell="{ column, record }">
                     <template v-if="column.key === 'pick'">

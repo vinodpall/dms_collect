@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useSession } from './session'
 import { systemApi, getToken, type WhitelistItem } from '@/api'
 
 export const useSystem = defineStore('system', () => {
@@ -33,14 +34,19 @@ export const useSystem = defineStore('system', () => {
     whitelist.value = []
   }
 
+  function canAutoFetchSystem() {
+    const session = useSession()
+    return session.allowed('system')
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('dms:login', () => {
-      fetchWhitelist().catch(() => {})
+      if (canAutoFetchSystem()) fetchWhitelist().catch(() => {})
     })
     window.addEventListener('dms:logout', reset)
   }
 
-  if (getToken()) {
+  if (getToken() && canAutoFetchSystem()) {
     fetchWhitelist().catch((e) => console.warn('[system] 获取白名单失败', e))
   }
 

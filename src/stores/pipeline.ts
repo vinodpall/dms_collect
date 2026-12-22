@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { useSession } from './session'
 import { STAGES } from '@/constants'
 import {
   pipelineApi,
@@ -246,14 +247,19 @@ export const usePipeline = defineStore('pipeline', () => {
     total.value = 0
   }
 
+  function canAutoFetchPipeline() {
+    const session = useSession()
+    return session.allowed('pipeline')
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('dms:login', () => {
-      refreshAll().catch(() => {})
+      if (canAutoFetchPipeline()) refreshAll().catch(() => {})
     })
     window.addEventListener('dms:logout', reset)
   }
 
-  if (getToken()) {
+  if (getToken() && canAutoFetchPipeline()) {
     refreshAll().catch((e) => console.warn('[pipeline] 初始化流水线数据失败', e))
   }
 

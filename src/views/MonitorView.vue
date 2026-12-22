@@ -260,7 +260,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
       <div class="card-head">
         <div>
           <h2>工位就绪与通道巡检</h2>
-          <span v-if="!activeStationStream" class="sub">非采集时段展示各工位主机连通性、磁盘余量及下属传感器通道标定状态；启动采集后自动切入实时推流</span>
         </div>
         <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
           管理工位与设备 <AppIcon name="right" size="sm" />
@@ -309,7 +308,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
           v-else
           icon="cpu"
           title="暂无已登记的采集工位"
-          desc="请先前往「设备管理 → 采集工位」添加现场工位节点与传感器设备"
         />
       </div>
     </div>
@@ -340,7 +338,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
             v-else
             icon="check"
             title="硬件状态良好"
-            desc="当前无故障、离线或未标定的传感器设备，可随时开始采集"
           />
         </div>
       </div>
@@ -373,7 +370,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
             v-else
             icon="inbox"
             title="暂无最近录制条目"
-            desc="完成采集导入后，可在此快速抽检多路画面与位姿同步质量"
           />
         </div>
       </div>

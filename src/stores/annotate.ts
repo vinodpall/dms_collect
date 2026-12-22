@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { useSession } from './session'
 import type { ScenKey } from '@/constants'
 import {
   annotationApi,
@@ -450,17 +451,19 @@ export const useAnnotate = defineStore('annotate', () => {
     undoHistory.value = {}
   }
 
+  function syncBadgesByPerm() {
+    const session = useSession()
+    if (session.allowed('annotate')) fetchSummary()
+    if (session.allowed('review')) fetchReviewBadge()
+  }
+
   if (typeof window !== 'undefined') {
-    window.addEventListener('dms:login', () => {
-      fetchSummary()
-      fetchReviewBadge()
-    })
+    window.addEventListener('dms:login', syncBadgesByPerm)
     window.addEventListener('dms:logout', reset)
   }
 
   if (getToken()) {
-    fetchSummary()
-    fetchReviewBadge()
+    syncBadgesByPerm()
   }
 
   return {

@@ -133,8 +133,11 @@ watch([view, () => store.filter, poolSceneId, batchFilter], () => {
   loadList(false)
 })
 
+const claimingId = ref<number | null>(null)
+
 async function doClaim(x?: Clip) {
-  busy.value = true
+  if (x) claimingId.value = x.numericId
+  else busy.value = true
   try {
     const payload = x
       ? { ids: [x.numericId] }
@@ -142,6 +145,11 @@ async function doClaim(x?: Clip) {
     const res = await store.claim(payload)
     if (!res.claimed.length) {
       toast('任务池中没有可领取的数据', { type: 'warn' })
+      return
+    }
+    if (x) {
+      toast(`已领取 ${x.id}，已加入「我的任务」`)
+      await loadList(false)
       return
     }
     toast(`已领取 ${res.claimed.length} 条，可开始标注`)
@@ -155,7 +163,8 @@ async function doClaim(x?: Clip) {
   } catch (err: any) {
     toast(err?.message || '领取失败', { type: 'crit' })
   } finally {
-    busy.value = false
+    if (x) claimingId.value = null
+    else busy.value = false
   }
 }
 
@@ -618,6 +627,23 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
           <a-button size="small" type="primary" :loading="busy" :disabled="!store.clips.length || !canLabel" @click="doClaim()">批量领取</a-button>
         </div>
       </template>
+      <template #meta="{ clip: c }">
+        <div v-if="view === 'pool'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
+          <span class="row" style="gap:6px;min-width:0">
+            <span class="tag" :class="c.prio === 'urgent' ? 'crit' : ''" style="font-size:11px">{{ c.prio === 'urgent' ? '加急' : '普通' }}</span>
+          </span>
+          <a-button
+            size="small"
+            type="link"
+            class="claim-txt-btn"
+            :loading="claimingId === c.numericId"
+            :disabled="!canLabel || busy"
+            @click.stop="doClaim(c)"
+          >
+            领取
+          </a-button>
+        </div>
+      </template>
     </ClipList>
 
     <div class="work">
@@ -635,10 +661,7 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
               <template v-if="clip.checkScore != null"> · 自检 {{ clip.checkScore }} 分</template>
             </div>
           </div>
-          <div v-if="inPool" class="row" style="gap:8px;flex:none">
-            <a-button type="primary" :loading="busy" :disabled="!canLabel" @click="doClaim(clip)">领取此条</a-button>
-          </div>
-          <div v-else-if="editable" class="row" style="gap:6px;flex:none">
+          <div v-if="!inPool && editable" class="row" style="gap:6px;flex:none">
             <a-button size="small" :disabled="!hasUndo" @click="undo">
               <AppIcon name="undo" size="sm" />撤销 <kbd>Ctrl+Z</kbd>
             </a-button>
@@ -951,6 +974,7 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
 .claim :deep(.ant-select-selection-item) { line-height: 26px !important; }
 .claim .grow { flex: 1; min-width: 0; }
 .claim .ct { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.claim-txt-btn { flex: none; height: auto !important; padding: 0 2px !important; font-size: 12px; line-height: 1.4; }
 .actbar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 12px; margin-top: auto; border-top: 1px solid var(--line); flex-wrap: wrap; }
 kbd { font: 11px var(--font-mono); padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface-2); }
 .val-banner { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); }

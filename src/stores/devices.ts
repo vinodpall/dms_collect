@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useSession } from './session'
 import type { BadgeKind, ModeKey } from '@/constants'
 import {
   devicesApi,
@@ -409,14 +410,19 @@ export const useDevices = defineStore('devices', () => {
     eventsByDevice.value = {}
   }
 
+  function canAutoFetchDevices() {
+    const session = useSession()
+    return session.allowed('devices') || session.allowed('monitor') || session.allowed('tasks')
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('dms:login', () => {
-      fetchAll().catch(() => {})
+      if (canAutoFetchDevices()) fetchAll().catch(() => {})
     })
     window.addEventListener('dms:logout', reset)
   }
 
-  if (getToken()) {
+  if (getToken() && canAutoFetchDevices()) {
     fetchAll().catch((e) => console.warn('[devices] 初始化失败', e))
   }
 
