@@ -425,7 +425,7 @@ const epCols = [
             </a-table>
           </div>
         </template>
-        <EmptyState v-else icon="file" title="还没有采集记录" desc="开始采集后，每一条数据会出现在这里" />
+        <EmptyState v-else icon="file" title="还没有采集记录" />
       </template>
 
       <div v-else class="list-i">

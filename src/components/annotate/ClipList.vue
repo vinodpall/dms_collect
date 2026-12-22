@@ -59,7 +59,7 @@ const emit = defineEmits<{ pick: [id: number]; 'update:filter': [v: string] }>()
           <span v-if="c.status === 'rejected' && c.rejectReason" class="rj">驳回：{{ c.rejectReason }}</span>
         </div>
       </template>
-      <EmptyState v-else icon="inbox" title="没有数据" :desc="emptyDesc" />
+      <EmptyState v-else icon="inbox" title="没有数据" />
     </div>
   </div>
 </template>

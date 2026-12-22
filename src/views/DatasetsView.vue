@@ -483,7 +483,6 @@ onBeforeUnmount(() => {
         <EmptyState
           icon="db"
           :title="activeDataset ? '当前数据集下暂无符合条件的可入集数据' : '暂无可用数据集'"
-          :desc="q || stateFilter !== 'all' ? '可尝试清空搜索或切换状态筛选' : '通过审核的数据条目会自动出现在这里'"
         >
           <a-button v-if="q || stateFilter !== 'all'" size="small" @click="q = ''; stateFilter = 'all'">重置筛选</a-button>
         </EmptyState>

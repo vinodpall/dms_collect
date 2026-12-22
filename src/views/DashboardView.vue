@@ -271,7 +271,6 @@ const batchCols = [
           v-else
           icon="layers"
           title="暂无场景统计数据"
-          desc="导入或归档采集数据后，这里将按场景汇总入库规模与占比"
         />
       </div>
     </div>
@@ -298,7 +297,6 @@ const batchCols = [
           v-else
           icon="check"
           title="全链路运行正常"
-          desc="当前没有异常流水线批次、故障设备或积压确认项"
         />
       </div>
     </div>
@@ -338,7 +336,7 @@ const batchCols = [
       </template>
     </a-table>
     <div v-else class="card-body">
-      <EmptyState icon="inbox" title="暂无流水线批次" desc="通过「采集任务」页完成目录导入后，批次将自动在此流转" />
+      <EmptyState icon="inbox" title="暂无流水线批次" />
     </div>
   </div>
 </template>

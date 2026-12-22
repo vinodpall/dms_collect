@@ -621,7 +621,7 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
     </ClipList>
 
     <div class="work">
-      <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" desc="请从左侧列表选择待标注视频" />
+      <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" />
       <template v-else>
         <div class="row between" style="gap:12px;align-items:flex-start">
           <div style="min-width:0">
@@ -911,7 +911,7 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
           </div>
         </div>
       </div>
-      <EmptyState v-else icon="inbox" title="暂无提交历史" desc="提交标注后会在此记录" />
+      <EmptyState v-else icon="inbox" title="暂无提交历史" />
     </a-spin>
   </a-drawer>
 

@@ -277,7 +277,7 @@ onMounted(async () => {
     </div>
   </div>
   <div v-else class="card">
-    <EmptyState icon="shield" :title="access.loadingRoles ? '正在加载角色权限…' : '暂无角色数据'" :desc="access.loadingRoles ? '正在从服务器获取角色与权限配置' : '请检查网络或新增角色'" />
+    <EmptyState icon="shield" :title="access.loadingRoles ? '正在加载角色权限…' : '暂无角色数据'" />
   </div>
 
   <!-- 编辑角色名称与说明 -->

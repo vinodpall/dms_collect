@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
         </template>
       </template>
       <template #emptyText>
-        <EmptyState icon="inbox" title="暂无已审核数据" desc="标注提交并通过审核（或免检通过）的数据将汇总展示在此" />
+        <EmptyState icon="inbox" title="暂无已审核数据" />
       </template>
     </a-table>
   </div>

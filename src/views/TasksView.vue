@@ -6,7 +6,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TaskDrawer from '@/components/tasks/TaskDrawer.vue'
 import TaskWizard from '@/components/tasks/TaskWizard.vue'
-import ImportDialog, { type ImportMode } from '@/components/tasks/ImportDialog.vue'
+import ImportDialog from '@/components/tasks/ImportDialog.vue'
 import EpisodeDrawer from '@/components/tasks/EpisodeDrawer.vue'
 import { MODES, NO_PERM, OPS, SCEN, TASK_ST, type ModeKey, type TaskStatus } from '@/constants'
 import {
@@ -93,17 +93,25 @@ function created(id: string) {
 
 /* ---------- Tab 切换与抽屉状态 ---------- */
 const tab = ref<'hist' | 'imports'>('hist')
-const imp = reactive({ open: false, mode: 'umi_server' as ImportMode, jobId: null as number | null })
+const localUploadOpen = ref(false)
+const serverImportOpen = ref(false)
+const activeImportJobId = ref<number | null>(null)
 const activeEpisodeId = ref<number | null>(null)
 
-function openImportDrawer(mode: ImportMode) {
-  imp.jobId = null
-  imp.mode = mode
-  imp.open = true
+function openLocalUploadDrawer() {
+  serverImportOpen.value = false
+  activeImportJobId.value = null
+  localUploadOpen.value = true
+}
+function openServerImportDrawer() {
+  localUploadOpen.value = false
+  activeImportJobId.value = null
+  serverImportOpen.value = true
 }
 function openImportJob(id: number) {
-  imp.jobId = id
-  imp.open = true
+  localUploadOpen.value = false
+  serverImportOpen.value = false
+  activeImportJobId.value = id
 }
 
 /* ---------- Tab 2：采集历史（对接 GET /api/v1/episodes） ---------- */
@@ -378,8 +386,8 @@ onMounted(() => {
         </div>
       </div>
     </template>
-    <a-button :disabled="!mayEdit" :title="dis" @click="openImportDrawer('umi_upload')"><AppIcon name="layers" size="sm" />本地目录上传</a-button>
-    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openImportDrawer('umi_server')"><AppIcon name="drive" size="sm" />服务器目录导入</a-button>
+    <a-button :disabled="!mayEdit" :title="dis" @click="openLocalUploadDrawer"><AppIcon name="layers" size="sm" />本地目录上传</a-button>
+    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openServerImportDrawer"><AppIcon name="drive" size="sm" />服务器目录导入</a-button>
     <a-tooltip title="当前阶段暂未对接手动新建采集任务接口">
       <a-button disabled><AppIcon name="plus" size="sm" />新建任务</a-button>
     </a-tooltip>
@@ -428,7 +436,7 @@ onMounted(() => {
           {{ record.has_preview ? '回放详情' : '查看详情' }}
         </a-button>
       </template>
-      <template #emptyText><EmptyState icon="inbox" title="暂无数据条目" desc="可以通过右上角“本地目录上传”或“服务器目录导入”导入数据" /></template>
+      <template #emptyText><EmptyState icon="inbox" title="暂无数据条目" /></template>
     </a-table>
   </div>
 
@@ -483,7 +491,7 @@ onMounted(() => {
           {{ record.status === 'validated' ? '去确认' : '查看' }}
         </a-button>
       </template>
-      <template #emptyText><EmptyState icon="download" title="暂无导入记录" desc="点击右上角“本地目录上传”或“服务器目录导入”发起首次导入" /></template>
+      <template #emptyText><EmptyState icon="download" title="暂无导入记录" /></template>
     </a-table>
   </div>
 
@@ -511,7 +519,7 @@ onMounted(() => {
         <span v-else-if="column.key === 'ts'" class="muted num cell-ellipsis">{{ record.updated }}</span>
       </template>
       <template #emptyText>
-        <EmptyState icon="inbox" title="没有符合条件的任务" :desc="st.q || st.status !== 'all' || st.scen !== 'all' ? '换个关键词，或清除筛选条件试试' : '点击右上角“新建任务”开始第一次采集'"><a-button size="small" style="margin-top:6px" @click="clearFilters">清除筛选</a-button></EmptyState>
+        <EmptyState icon="inbox" title="没有符合条件的任务"><a-button size="small" style="margin-top:6px" @click="clearFilters">清除筛选</a-button></EmptyState>
       </template>
     </a-table>
   </div>
@@ -519,10 +527,24 @@ onMounted(() => {
   <TaskDrawer :id="ui.taskDrawerId" @close="ui.taskDrawerId = null" />
   <TaskWizard :open="ui.wizardOpen" @close="ui.wizardOpen = false" @done="created" />
   <ImportDialog
-    :open="imp.open"
-    :initial-mode="imp.mode"
-    :job-id="imp.jobId"
-    @close="imp.open = false"
+    :open="localUploadOpen"
+    mode="umi_upload"
+    @close="localUploadOpen = false"
+    @changed="onImportChanged"
+    @open-server-import="openServerImportDrawer"
+    @open-episode="(id) => (activeEpisodeId = id)"
+  />
+  <ImportDialog
+    :open="serverImportOpen"
+    mode="umi_server"
+    @close="serverImportOpen = false"
+    @changed="onImportChanged"
+    @open-episode="(id) => (activeEpisodeId = id)"
+  />
+  <ImportDialog
+    :open="activeImportJobId !== null"
+    :job-id="activeImportJobId"
+    @close="activeImportJobId = null"
     @changed="onImportChanged"
     @open-episode="(id) => (activeEpisodeId = id)"
   />

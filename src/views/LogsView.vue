@@ -452,7 +452,7 @@ async function exportAlgCsv() {
             <div class="act-links"><a-button size="small" type="link" @click="viewDetail(record)">详情</a-button></div>
           </template>
         </template>
-        <template #emptyText><EmptyState icon="file" title="暂无操作审计日志" desc="当前筛选条件下没有记录" /></template>
+        <template #emptyText><EmptyState icon="file" title="暂无操作审计日志" /></template>
       </a-table>
     </div>
   </template>
@@ -537,7 +537,7 @@ async function exportAlgCsv() {
           </template>
         </template>
         <template #emptyText>
-          <EmptyState icon="activity" title="暂无算法数据处理日志" desc="当前筛选条件下没有记录" />
+          <EmptyState icon="activity" title="暂无算法数据处理日志" />
         </template>
       </a-table>
     </div>

@@ -507,7 +507,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
       </ClipList>
 
       <div class="work">
-        <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" desc="从待审池领取后开始审核" />
+        <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" />
         <template v-else>
           <div class="row between" style="gap:12px;align-items:flex-start">
             <div style="min-width:0">

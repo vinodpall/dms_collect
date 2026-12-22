@@ -297,7 +297,7 @@ const columns = computed(() => [
           <span v-if="!stacked && !record.phone && !record.email" class="muted">—</span>
         </template>
       </template>
-      <template #emptyText><EmptyState icon="users" title="没有匹配的用户" desc="调整搜索词或筛选条件后再试" /></template>
+      <template #emptyText><EmptyState icon="users" title="没有匹配的用户" /></template>
     </a-table>
   </div>
 

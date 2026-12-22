@@ -23,7 +23,7 @@ export type ImportMode = 'umi_upload' | 'umi_server'
 
 const props = defineProps<{
   open: boolean
-  initialMode?: ImportMode
+  mode?: ImportMode
   jobId?: number | null
 }>()
 
@@ -31,13 +31,19 @@ const emit = defineEmits<{
   close: []
   changed: []
   openEpisode: [episodeId: number]
+  openServerImport: []
 }>()
 
 const dict = useDict()
 const session = useSession()
 const mayOperate = computed(() => session.can('tasks'))
 
-const mode = ref<ImportMode>('umi_server')
+const mode = computed<ImportMode>(() => props.mode ?? 'umi_server')
+const drawerTitle = computed(() => {
+  if (job.value) return `导入任务 #${job.value.id}`
+  if (props.jobId) return `导入任务 #${props.jobId}`
+  return mode.value === 'umi_upload' ? '本地目录上传' : '服务器目录导入'
+})
 const sceneId = ref<number | undefined>(undefined)
 const datasetMode = ref<'existing' | 'new'>('existing')
 const datasetId = ref<number | undefined>(undefined)
@@ -235,9 +241,6 @@ async function fetchLocalRecordings(silent = false) {
   try {
     const res = await importsApi.getLocalRecordings()
     localRec.value = res
-    if (!res.enabled && mode.value === 'umi_server') {
-      mode.value = 'umi_upload'
-    }
     const readySet = new Set(res.items.filter((i) => i.state === 'ready').map((i) => i.dir))
     selectedDirs.value = selectedDirs.value.filter((d) => readySet.has(d))
     syncVioPolling()
@@ -349,11 +352,14 @@ watch(
       return
     }
     resetCreateState()
-    mode.value = props.initialMode || 'umi_server'
     if (!sceneId.value || !dict.scenes.some((s) => s.id === sceneId.value)) {
       sceneId.value = dict.scenes[0]?.id
     }
-    await Promise.all([fetchDatasetOptions(), fetchLocalRecordings()])
+    if (mode.value === 'umi_server') {
+      await Promise.all([fetchDatasetOptions(), fetchLocalRecordings()])
+    } else {
+      await fetchDatasetOptions()
+    }
   },
   { immediate: true },
 )
@@ -361,18 +367,6 @@ watch(
 watch(sceneId, () => {
   if (props.open && !job.value) {
     fetchDatasetOptions()
-  }
-})
-
-watch(mode, () => {
-  errorBanner.value = ''
-  pickedFiles.value = []
-  skippedFiles.value = []
-  selectedDirs.value = []
-  if (mode.value === 'umi_server' && props.open) {
-    fetchLocalRecordings()
-  } else {
-    stopVioPolling()
   }
 })
 
@@ -430,19 +424,6 @@ const step1Done = computed(() => Boolean(sceneId.value) && datasetReady.value)
 const step2Done = computed(() => {
   if (mode.value === 'umi_server') return selectedDirs.value.length > 0
   return pickedFiles.value.length > 0 && pickedFiles.value.some((f) => /(^|\/)meta_info\.json$/i.test(f.name))
-})
-
-const missingHint = computed(() => {
-  if (!mayOperate.value) return '当前账号无导入权限'
-  if (!sceneId.value) return '步骤 1：请先选择所属场景'
-  if (!datasetReady.value) {
-    return datasetMode.value === 'existing' ? '步骤 1：请选择目标数据集，或切换到「新建草稿数据集」' : '步骤 1：请输入新建草稿数据集名称'
-  }
-  if (!step2Done.value) {
-    if (mode.value === 'umi_server') return '步骤 2：请勾选至少 1 条「可导入」状态的录制目录'
-    return '步骤 2：请选择包含 meta_info.json 的本地录制目录'
-  }
-  return ''
 })
 
 const canCreate = computed(() => {
@@ -548,9 +529,8 @@ function finishUploadOnly() {
 }
 
 function goToServerImport() {
-  resetCreateState()
-  mode.value = 'umi_server'
-  fetchLocalRecordings()
+  emit('close')
+  emit('openServerImport')
 }
 
 async function retryFailedUploads() {
@@ -744,9 +724,8 @@ const itemCols = [
   >
     <template #title>
       <div class="row" style="gap:8px;align-items:center">
-        <span>{{ job ? `导入任务 #${job.id}` : '导入数据' }}</span>
+        <span>{{ drawerTitle }}</span>
         <StatusBadge v-if="job" :kind="STATUS_BADGE[job.status][0]" :text="STATUS_BADGE[job.status][1]" />
-        <span v-if="job" class="tag">{{ job.kind === 'umi' ? (job.origin === 'server' ? '服务器目录导入' : '本地目录上传') : '历史视频导入' }}</span>
       </div>
     </template>
 
@@ -763,31 +742,13 @@ const itemCols = [
 
       <!-- 阶段一：新建导入 -->
       <template v-if="!job">
-        <div class="imp-mode-bar">
-          <div class="cyber-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              class="cyber-tab-item"
-              :class="{ active: mode === 'umi_upload' }"
-              @click="mode = 'umi_upload'"
-            >
-              <AppIcon name="layers" size="sm" />
-              <span>本地目录上传</span>
-            </button>
-            <button
-              v-if="serverImportEnabled"
-              type="button"
-              role="tab"
-              class="cyber-tab-item"
-              :class="{ active: mode === 'umi_server' }"
-              @click="mode = 'umi_server'"
-            >
-              <AppIcon name="drive" size="sm" />
-              <span>服务器目录导入</span>
-            </button>
-          </div>
-        </div>
+        <a-alert
+          v-if="mode === 'umi_server' && !serverImportEnabled"
+          type="warning"
+          show-icon
+          style="margin-bottom:12px"
+          message="当前环境未启用服务器目录导入"
+        />
 
         <a-form layout="vertical" class="imp-form">
           <!-- 步骤 1：场景与目标数据集 -->
@@ -818,7 +779,7 @@ const itemCols = [
                       <a-radio-button value="existing" :disabled="!datasetOpts.length">
                         已有数据集{{ datasetOpts.length ? ` (${datasetOpts.length})` : '' }}
                       </a-radio-button>
-                      <a-radio-button value="new">新建草稿数据集</a-radio-button>
+                      <a-radio-button value="new">新建数据集</a-radio-button>
                     </a-radio-group>
                   </div>
                 </template>
@@ -834,7 +795,7 @@ const itemCols = [
                 <a-input
                   v-else
                   v-model:value="datasetName"
-                  placeholder="输入新草稿数据集名称（如：12 月实采批次）"
+                  placeholder="输入新数据集名称（如：12 月实采批次）"
                   :maxlength="80"
                   allow-clear
                 />
@@ -876,12 +837,16 @@ const itemCols = [
                     style="display:none"
                     @change="onPickUmiDir"
                   />
-                  <div class="imp-drop" @click="dirInputRef?.click()">
-                    <AppIcon name="layers" />
-                    <div>点击选择本地采集目录（支持单设备目录或其上一级录制目录）</div>
-                    <small class="muted">
-                      已选 {{ pickedFiles.length }} 个文件 · 合计 {{ fmtBytes(totalUploadBytes) }}（将保留相对路径直传）
-                    </small>
+                  <div
+                    class="imp-drop"
+                    role="button"
+                    tabindex="0"
+                    title="选择本地录制目录"
+                    aria-label="选择本地录制目录"
+                    @click="dirInputRef?.click()"
+                    @keydown.enter.prevent="dirInputRef?.click()"
+                  >
+                    <AppIcon name="plus" class="imp-drop-plus" />
                   </div>
                   <div v-if="pickedFiles.length" class="imp-file-list">
                     <div v-for="f in pickedFiles.slice(0, 40)" :key="f.name" class="imp-file-row">
@@ -1027,7 +992,7 @@ const itemCols = [
                     </template>
                   </template>
                   <template #emptyText>
-                    <EmptyState icon="drive" title="服务器目录暂无录制" desc="将 UMI 存储卡内容拷贝至服务器指定目录后点击刷新" />
+                    <EmptyState icon="drive" title="服务器目录暂无录制" />
                   </template>
                 </a-table>
               </template>
@@ -1036,15 +1001,13 @@ const itemCols = [
         </a-form>
 
         <div class="imp-footer">
-          <span v-if="missingHint" class="imp-missing-hint">
-            <AppIcon name="alert" size="sm" />{{ missingHint }}
-          </span>
-          <span v-else-if="mode === 'umi_server'" class="muted" style="font-size:12px">
+          <span v-if="canCreate && mode === 'umi_server'" class="muted" style="font-size:12px">
             已就绪 · 勾选 {{ selectedDirs.length }} 条录制（校验含六路视频转码，无需浏览器上传）
           </span>
-          <span v-else class="muted" style="font-size:12px">
+          <span v-else-if="canCreate" class="muted" style="font-size:12px">
             已就绪 · 上传完成后请前往「服务器目录导入」继续后续导入
           </span>
+          <span v-else />
           <div class="row" style="gap:8px">
             <a-button @click="emit('close')">取消</a-button>
             <a-button type="primary" :loading="submitting" :disabled="!canCreate" @click="submitCreate">
@@ -1290,9 +1253,6 @@ const itemCols = [
 </template>
 
 <style scoped>
-.imp-mode-bar {
-  margin-bottom: 14px;
-}
 .imp-step {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1408,29 +1368,31 @@ const itemCols = [
   box-shadow: none !important;
   background: transparent !important;
 }
-.imp-missing-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--warn);
-}
 .imp-drop {
   border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line-strong));
   border-radius: 8px;
   background: var(--surface-2);
+  min-height: 96px;
   padding: 20px 16px;
-  text-align: center;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   transition: border-color 0.15s, background 0.15s;
+}
+.imp-drop-plus {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+  transition: color 0.15s, transform 0.15s;
 }
 .imp-drop:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.imp-drop:hover .imp-drop-plus {
+  color: var(--accent);
+  transform: scale(1.06);
 }
 .imp-file-list {
   margin-top: 8px;

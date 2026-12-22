@@ -63,5 +63,5 @@ const isFail = (b: Batch) => b.state === 'failed' || b.state === 'partial_failed
       </template>
     </template>
   </a-table>
-  <EmptyState v-else icon="inbox" title="没有符合条件的批次" desc="换个阶段或关键词试试" />
+  <EmptyState v-else icon="inbox" title="没有符合条件的批次" />
 </template>

@@ -191,9 +191,15 @@ async function copyText(txt: string) {
   else toast('复制失败，请手动复制', { type: 'warn' })
 }
 
+const STATION_CODE_RE = /^[a-z][a-z0-9_]{1,31}$/
+
 async function saveStation() {
   if (!stationModal.name.trim() || !stationModal.code.trim()) {
     return toast('请填写工位名称与工位代码', { type: 'warn' })
+  }
+  const normalizedCode = stationModal.code.trim().toLowerCase()
+  if (!stationModal.isEdit && !STATION_CODE_RE.test(normalizedCode)) {
+    return toast('工位代码须以小写字母开头，仅含小写字母、数字或下划线（2~32 位，如 ws_03）', { type: 'warn' })
   }
   stationModal.saving = true
   try {
@@ -212,7 +218,7 @@ async function saveStation() {
       }
     } else {
       const res = await store.createStation({
-        code: stationModal.code.trim().toUpperCase(),
+        code: normalizedCode,
         name: stationModal.name.trim(),
         api_base_url: stationModal.api_base_url.trim() || null,
         api_token: stationModal.api_token ? stationModal.api_token.trim() : null,
@@ -371,7 +377,7 @@ async function saveStation() {
           </div>
         </template>
         <template #emptyText>
-          <EmptyState icon="cpu" title="没有符合条件的设备" desc="请检查后端设备台账或调整筛选条件" />
+          <EmptyState icon="cpu" title="没有符合条件的设备" />
         </template>
       </a-table>
     </div>
@@ -477,7 +483,7 @@ async function saveStation() {
           </div>
         </div>
       </div>
-      <EmptyState v-else icon="layers" :title="store.loadingStations ? '正在加载工位…' : '暂无采集工位'" desc="点击右上角「新增采集工位」或调整筛选条件" style="padding:32px 16px" />
+      <EmptyState v-else icon="layers" :title="store.loadingStations ? '正在加载工位…' : '暂无采集工位'" style="padding:32px 16px" />
 
       <div class="grid-pager">
         <a-pagination
@@ -514,12 +520,12 @@ async function saveStation() {
         <a-form-item required>
           <template #label>
             <span>工位代码</span>
-            <small class="hint-text">如 WS-03</small>
+            <small class="hint-text">小写字母/数字/下划线，如 ws_03</small>
           </template>
           <a-input
             v-model:value="stationModal.code"
             :disabled="stationModal.isEdit"
-            placeholder="如 WS-03"
+            placeholder="如 ws_03"
           />
         </a-form-item>
         <a-form-item label="工位名称" required>

@@ -501,7 +501,6 @@ const channelCols = [
             v-if="!preview || !allVideos.length"
             icon="camera"
             title="暂无可播放预览"
-            desc="该数据条目尚未生成预览视频，请等待转码完成"
           />
 
           <template v-else>

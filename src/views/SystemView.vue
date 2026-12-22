@@ -211,7 +211,7 @@ onMounted(async () => {
           </template>
         </a-table>
       </div>
-      <EmptyState v-else icon="shield" :title="sys.loading ? '正在加载白名单…' : '白名单为空'" desc="启用状态下将按白名单策略校验访问来源" />
+      <EmptyState v-else icon="shield" :title="sys.loading ? '正在加载白名单…' : '白名单为空'" />
     </div>
   </div>
 

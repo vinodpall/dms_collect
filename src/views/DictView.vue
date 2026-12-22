@@ -509,7 +509,7 @@ function showSceneWords(sceneKey: ScenKey) {
               <span class="muted cell-ellipsis" :title="record.summary">{{ record.summary }}</span>
             </template>
           </template>
-          <template #emptyText><EmptyState icon="clock" title="暂无操作记录" desc="当前筛选条件下没有字典变更历史" /></template>
+          <template #emptyText><EmptyState icon="clock" title="暂无操作记录" /></template>
         </a-table>
       </div>
     </template>
@@ -593,7 +593,7 @@ function showSceneWords(sceneKey: ScenKey) {
               </div>
             </template>
           </template>
-          <template #emptyText><EmptyState icon="layers" title="暂无字典词条" desc="请检查筛选条件或点击右上角新增词条" /></template>
+          <template #emptyText><EmptyState icon="layers" title="暂无字典词条" /></template>
         </a-table>
       </div>
     </template>
@@ -617,7 +617,7 @@ function showSceneWords(sceneKey: ScenKey) {
       <EmptyState v-if="sceneSearch || sceneStatus !== 'all'" icon="search" title="没有匹配的场景">
         <a-button @click="sceneSearch = ''; sceneStatus = 'all'">清空筛选</a-button>
       </EmptyState>
-      <EmptyState v-else icon="grid" title="暂无采集场景" :desc="session.isAdmin ? '点击右上角新增场景' : ''" />
+      <EmptyState v-else icon="grid" title="暂无采集场景" />
     </div>
     <a-pagination
       v-if="sceneList.length > scenePageSize"
