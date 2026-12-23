@@ -300,6 +300,59 @@ export interface LocalVioCancelResult {
   items: LocalRecordingItem[]
 }
 
+export type EpisodeTimelinePhase = 'collect' | 'import' | 'process' | 'annotate' | 'review' | 'export' | string
+export type EpisodeTimelineState = 'ok' | 'running' | 'failed' | 'canceled' | 'rejected' | string
+
+export interface EpisodeTimelineCurrent {
+  phase: EpisodeTimelinePhase
+  phase_label: string
+  label: string
+  since?: string | null
+  actor_id?: number | null
+  actor_name?: string | null
+  error_msg?: string | null
+}
+
+export interface EpisodeTimelineEvent {
+  key: string
+  phase: EpisodeTimelinePhase
+  phase_label: string
+  action: string
+  label: string
+  at?: string | null
+  end_at?: string | null
+  duration_seconds?: number | null
+  state: EpisodeTimelineState
+  state_label: string
+  actor_id?: number | null
+  actor_name?: string | null
+  round?: number | null
+  detail?: string | null
+  reason_labels?: string[] | null
+  comment?: string | null
+  modifications?: string[] | null
+  total_score?: number | null
+  issue_count?: number | null
+  review_seconds?: number | null
+  review_record_id?: number | null
+  task_success?: boolean | null
+  task_failure_reason?: string | null
+  proc_log_id?: number | null
+  proc_log_code?: string | null
+}
+
+export interface EpisodeTimelineOut {
+  episode_id: number
+  file_name: string
+  source?: string | null
+  recording?: string | null
+  item_id?: number | null
+  item_code?: string | null
+  rounds: number
+  current: EpisodeTimelineCurrent
+  events: EpisodeTimelineEvent[]
+}
+
 export const episodesApi = {
   list(params?: EpisodeListParams) {
     return api.get<EpisodePageResult>('/episodes', params)
@@ -312,6 +365,9 @@ export const episodesApi = {
   },
   getPreview(id: number) {
     return api.get<EpisodePreview>(`/episodes/${id}/preview`)
+  },
+  getTimeline(id: number) {
+    return api.get<EpisodeTimelineOut>(`/episodes/${id}/timeline`)
   },
 }
 

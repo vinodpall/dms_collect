@@ -78,6 +78,12 @@ export interface Clip {
   version: number
   editable: boolean
   reviewable: boolean
+  reviewCount?: number
+  lastDecision?: string | null
+  lastDecisionLabel?: string | null
+  lastDecidedAt?: string | null
+  recordId?: number | null
+  reviewNo?: number | null
   decision?: string | null
   decisionLabel?: string | null
   decidedAt?: string | null
@@ -187,6 +193,12 @@ export function mapItemToClip(item: AnnotationItemOut & Partial<AnnotationItemDe
     version: item.version ?? 0,
     editable: item.editable !== undefined ? !!item.editable : (existing?.editable ?? false),
     reviewable: item.reviewable !== undefined ? !!item.reviewable : (existing?.reviewable ?? false),
+    reviewCount: (item as any).review_count ?? existing?.reviewCount ?? 0,
+    lastDecision: (item as any).last_decision ?? existing?.lastDecision ?? null,
+    lastDecisionLabel: (item as any).last_decision_label ?? existing?.lastDecisionLabel ?? null,
+    lastDecidedAt: (item as any).last_decided_at ?? existing?.lastDecidedAt ?? null,
+    recordId: (item as any).record_id ?? existing?.recordId ?? null,
+    reviewNo: (item as any).review_no ?? existing?.reviewNo ?? null,
     decision: (item as any).decision ?? existing?.decision ?? null,
     decisionLabel: (item as any).decision_label ?? existing?.decisionLabel ?? null,
     decidedAt: (item as any).decided_at ?? existing?.decidedAt ?? null,

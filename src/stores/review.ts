@@ -87,6 +87,7 @@ export const useReview = defineStore('review', () => {
 
   async function fetchItems(params?: {
     view?: 'pool' | 'mine' | 'done'
+    latest_only?: boolean
     scene_id?: number
     batch_id?: number
     priority?: 'urgent' | 'normal'

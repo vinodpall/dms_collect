@@ -25,6 +25,12 @@ export interface ReviewSummaryOut {
 }
 
 export interface ReviewItemOut extends AnnotationItemOut {
+  review_count?: number
+  last_decision?: ReviewDecision | null
+  last_decision_label?: string | null
+  last_decided_at?: string | null
+  record_id?: number | null
+  review_no?: number | null
   decision?: ReviewDecision | null
   decision_label?: string | null
   decided_at?: string | null
@@ -94,6 +100,7 @@ export const reviewApi = {
   summary: () => api.get<ReviewSummaryOut>('/review/summary'),
   listItems: (params?: {
     view?: 'pool' | 'mine' | 'done'
+    latest_only?: boolean
     scene_id?: number
     batch_id?: number
     priority?: AnnotationPriority

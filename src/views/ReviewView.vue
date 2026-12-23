@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import ClipList from '@/components/annotate/ClipList.vue'
 import VideoWall from '@/components/annotate/VideoWall.vue'
 import SliceTimeline from '@/components/annotate/SliceTimeline.vue'
+import EpisodeTimeline from '@/components/EpisodeTimeline.vue'
 import ApprovedView from '@/views/ApprovedView.vue'
 import { fmtT } from '@/components/annotate/motion'
 import { CLIP_ST, colorOf, useAnnotate, type Clip, type Seg } from '@/stores/annotate'
@@ -40,6 +41,8 @@ const router = useRouter()
 const canReview = computed(() => session.can('review'))
 const activeTab = ref<'review' | 'approved' | 'stats'>('review')
 const shortcutGuideOpen = ref(false)
+const timelineOpen = ref(false)
+const doneTaskCount = ref<number | null>(null)
 const busy = ref(false)
 
 /* 待审池 / 我的审核 / 已审 */
@@ -51,7 +54,7 @@ const reviewable = computed(() => canReview.value && !!clip.value && clip.value.
 
 const poolCount = computed(() => rv.summary?.pool ?? 0)
 const mineCount = computed(() => rv.summary?.mine ?? 0)
-const doneCount = computed(() => rv.summary?.done_total ?? 0)
+const doneCount = computed(() => doneTaskCount.value ?? rv.summary?.done_total ?? 0)
 
 function dueText(c: Clip) {
   if (!c.dueAt) return ''
@@ -62,7 +65,13 @@ function dueText(c: Clip) {
 
 async function loadList(keepCur = true) {
   try {
-    const list = await rv.fetchItems({ view: view.value })
+    const list = await rv.fetchItems({
+      view: view.value,
+      latest_only: view.value === 'done' ? true : undefined,
+    })
+    if (view.value === 'done') {
+      doneTaskCount.value = rv.total
+    }
     if (!list.length) {
       rv.curId = null
       return
@@ -483,9 +492,16 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
           </div>
         </template>
         <template #meta="{ clip: c }">
-          <div v-if="c.status === 'submitted'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
+          <div v-if="view === 'done'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
+            <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              结论：{{ c.decisionLabel || c.lastDecisionLabel || '—' }}<template v-if="c.decidedAt || c.lastDecidedAt"> · {{ (c.decidedAt || c.lastDecidedAt)!.replace('T', ' ').slice(5, 16) }}</template>
+            </span>
+            <span v-if="(c.reviewCount ?? 0) > 1" class="tag mono" style="font-size:10.5px;flex:none">审 {{ c.reviewCount }} 次</span>
+          </div>
+          <div v-else-if="c.status === 'submitted'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
             <span class="row" style="gap:6px;min-width:0">
               <span class="tag" :class="c.prio === 'urgent' ? 'crit' : ''" style="font-size:11px">{{ c.prio === 'urgent' ? '加急' : '普通' }}</span>
+              <span v-if="(c.reviewCount ?? 0) > 0" class="tag warn" style="font-size:10.5px">重审</span>
               <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ dueText(c) }} · 标注 {{ c.owner ?? '-' }}</span>
             </span>
             <a-button
@@ -520,7 +536,12 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
                 {{ clip.sceneName || clip.scen || '未分配场景' }} · {{ clip.dur ? clip.dur.toFixed(1) + ' 秒' : '—' }} · 批次 {{ clip.batch || '—' }} · 标注员 {{ clip.owner ?? '-' }}
               </div>
             </div>
-            <a-button v-if="reviewable" size="small" :loading="busy" @click="doRelease">放回待审池</a-button>
+            <div class="row" style="gap:8px;flex:none">
+              <a-button v-if="clip.episodeId" size="small" @click="timelineOpen = true">
+                <AppIcon name="clock" size="sm" />流转过程<template v-if="(clip.reviewCount ?? 0) > 1">（审 {{ clip.reviewCount }} 次）</template>
+              </a-button>
+              <a-button v-if="reviewable" size="small" :loading="busy" @click="doRelease">放回待审池</a-button>
+            </div>
           </div>
 
           <div v-if="!inPool && clip.status === 'submitted' && !reviewable && clip.reviewer" class="callout">
@@ -599,6 +620,11 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
               <tr v-if="!sorted.length"><td colspan="7" class="muted" style="text-align:center;padding:20px">没有切片</td></tr>
             </tbody>
           </table>
+
+          <template v-if="view === 'done' && clip.episodeId">
+            <div style="font-weight:600;font-size:13.5px;margin-top:8px">流转过程</div>
+            <EpisodeTimeline :episode-id="clip.episodeId" compact />
+          </template>
 
           <div v-if="!inPool" class="actbar">
             <template v-if="reviewable">
@@ -844,6 +870,22 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
       <div class="kbd-row"><div class="keys"><kbd>Esc</kbd></div><div class="desc">取消选中</div></div>
     </div>
   </a-modal>
+
+  <a-drawer
+    :open="timelineOpen"
+    placement="right"
+    :width="'min(620px, 92vw)'"
+    :destroy-on-close="true"
+    @close="timelineOpen = false"
+  >
+    <template #title>
+      <div class="row" style="gap:8px;align-items:center">
+        <span>流转过程</span>
+        <span v-if="clip" class="mono muted" style="font-size:12.5px">{{ clip.id }} · {{ clip.file }}</span>
+      </div>
+    </template>
+    <EpisodeTimeline v-if="timelineOpen" :episode-id="clip?.episodeId ?? null" />
+  </a-drawer>
 </template>
 
 <style scoped>

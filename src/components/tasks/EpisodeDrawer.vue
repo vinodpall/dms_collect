@@ -5,6 +5,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import SignalGroupChart from './SignalGroupChart.vue'
 import EpisodeWorld3D from './EpisodeWorld3D.vue'
+import EpisodeTimeline from '@/components/EpisodeTimeline.vue'
 import {
   episodesApi,
   type EpisodeDetail,
@@ -33,7 +34,7 @@ const signalsError = ref('')
 const refreshingPreview = ref(false)
 const camView = ref<'all' | 'fisheye'>('all')
 const showWorld3D = ref(true)
-const activeSection = ref<'signals' | 'channels' | 'meta'>('signals')
+const activeSection = ref<'signals' | 'channels' | 'meta' | 'timeline'>('signals')
 const sideFilter = ref<'all' | 'left' | 'right' | 'other'>('all')
 
 /* 播放同步状态 */
@@ -615,6 +616,16 @@ const channelCols = [
               <AppIcon name="cpu" size="sm" />
               <span>设备与校验</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              class="cyber-tab-item"
+              :class="{ active: activeSection === 'timeline' }"
+              @click="activeSection = 'timeline'"
+            >
+              <AppIcon name="clock" size="sm" />
+              <span>流转过程</span>
+            </button>
           </div>
         </div>
 
@@ -652,6 +663,11 @@ const channelCols = [
             </template>
             <template #emptyText><EmptyState icon="inbox" title="暂无通道信息" /></template>
           </a-table>
+        </div>
+
+        <!-- 流转过程 -->
+        <div v-else-if="activeSection === 'timeline'" class="ep-section">
+          <EpisodeTimeline :episode-id="episodeId" />
         </div>
 
         <!-- 设备与校验元数据 -->
