@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
           @loadedmetadata="syncAll(true)"
           @error="mediaError = true"
         />
-        <div v-if="isBlackFrame(v)" class="black-mask">该视角当前时刻无画面</div>
+        <div v-if="isBlackFrame(v)" class="black-mask">无画面</div>
         <span class="wname">{{ v.label || v.camera }}</span>
       </div>
     </div>

@@ -527,7 +527,7 @@ const channelCols = [
                     @loadedmetadata="onVideoLoadedMetadata(v.camera)"
                     @error="onMediaError"
                   />
-                  <div v-if="isBlackFrame(v)" class="ep-black-tip">无画面区间</div>
+                  <div v-if="isBlackFrame(v)" class="ep-black-tip">无画面</div>
                 </div>
               </div>
             </div>

@@ -347,7 +347,6 @@
   .clip { display: flex; flex-direction: column; gap: 6px; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; width: 100%; position: relative; }
   .clip:hover { background: var(--surface-2); }
   .clip.cur { background: var(--accent-soft); }
-  .clip.cur::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
   .clip .f { font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .timeline { position: relative; height: 46px; border-radius: 8px; background: var(--surface-3); cursor: pointer; overflow: hidden; }
   .seg-a { position: absolute; top: 6px; bottom: 6px; border-radius: 5px; padding: 0 6px; font-size: 11.5px; line-height: 34px; color: #fff; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 0; }

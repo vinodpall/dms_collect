@@ -9,7 +9,9 @@ import ClipList from '@/components/annotate/ClipList.vue'
 import VideoWall from '@/components/annotate/VideoWall.vue'
 import SliceTimeline from '@/components/annotate/SliceTimeline.vue'
 import EpisodeTimeline from '@/components/EpisodeTimeline.vue'
+import EpisodeWorld3D from '@/components/tasks/EpisodeWorld3D.vue'
 import ApprovedView from '@/views/ApprovedView.vue'
+import { episodesApi, type EpisodeSignals } from '@/api'
 import { fmtT } from '@/components/annotate/motion'
 import { CLIP_ST, colorOf, useAnnotate, type Clip, type Seg } from '@/stores/annotate'
 import {
@@ -42,8 +44,13 @@ const canReview = computed(() => session.can('review'))
 const activeTab = ref<'review' | 'approved' | 'stats'>('review')
 const shortcutGuideOpen = ref(false)
 const timelineOpen = ref(false)
+const segsExpanded = ref(false)
 const doneTaskCount = ref<number | null>(null)
 const busy = ref(false)
+
+const signals = ref<EpisodeSignals | null>(null)
+const signalsLoading = ref(false)
+let signalReqSeq = 0
 
 /* 待审池 / 我的审核 / 已审 */
 const view = ref<'pool' | 'mine' | 'done'>('mine')
@@ -74,6 +81,7 @@ async function loadList(keepCur = true) {
     }
     if (!list.length) {
       rv.curId = null
+      signals.value = null
       return
     }
     if (!keepCur || !list.some((c) => c.numericId === rv.curId)) {
@@ -89,10 +97,27 @@ async function pick(id: number) {
   t.value = 0
   playing.value = false
   sel.value = null
+  signals.value = null
+  const seq = ++signalReqSeq
   try {
     const detail = await rv.fetchDetail(id)
+    if (seq !== signalReqSeq) return
     if (detail && detail.reviewable && !orig.value[detail.numericId]) {
       orig.value[detail.numericId] = cloneSegs(detail.segs)
+    }
+    if (detail?.episodeId && detail.preview?.has_signals) {
+      signalsLoading.value = true
+      episodesApi
+        .getSignals(detail.episodeId)
+        .then((s) => {
+          if (seq === signalReqSeq) signals.value = s
+        })
+        .catch(() => {
+          if (seq === signalReqSeq) signals.value = null
+        })
+        .finally(() => {
+          if (seq === signalReqSeq) signalsLoading.value = false
+        })
     }
   } catch (err: any) {
     toast(err?.message || '加载审核详情失败', { type: 'warn' })
@@ -493,8 +518,8 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
         </template>
         <template #meta="{ clip: c }">
           <div v-if="view === 'done'" class="row between" style="gap:6px;font-size:11.5px;align-items:center">
-            <span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-              结论：{{ c.decisionLabel || c.lastDecisionLabel || '—' }}<template v-if="c.decidedAt || c.lastDecidedAt"> · {{ (c.decidedAt || c.lastDecidedAt)!.replace('T', ' ').slice(5, 16) }}</template>
+            <span class="muted mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              {{ (c.decidedAt || c.lastDecidedAt) ? (c.decidedAt || c.lastDecidedAt)!.replace('T', ' ').slice(5, 16) : '—' }}
             </span>
             <span v-if="(c.reviewCount ?? 0) > 1" class="tag mono" style="font-size:10.5px;flex:none">审 {{ c.reviewCount }} 次</span>
           </div>
@@ -516,8 +541,8 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
               领取
             </a-button>
           </div>
-          <span v-else-if="c.decisionLabel" class="muted" style="font-size:11.5px">
-            结论：{{ c.decisionLabel }}<template v-if="c.decidedAt"> · {{ c.decidedAt.replace('T', ' ').slice(5, 16) }}</template>
+          <span v-else-if="c.decidedAt" class="muted mono" style="font-size:11.5px">
+            {{ c.decidedAt.replace('T', ' ').slice(5, 16) }}
           </span>
         </template>
       </ClipList>
@@ -538,7 +563,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             </div>
             <div class="row" style="gap:8px;flex:none">
               <a-button v-if="clip.episodeId" size="small" @click="timelineOpen = true">
-                <AppIcon name="clock" size="sm" />流转过程<template v-if="(clip.reviewCount ?? 0) > 1">（审 {{ clip.reviewCount }} 次）</template>
+                <AppIcon name="clock" size="sm" />流转过程
               </a-button>
               <a-button v-if="reviewable" size="small" :loading="busy" @click="doRelease">放回待审池</a-button>
             </div>
@@ -576,55 +601,67 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 
           <SliceTimeline v-model:t="t" :clip="clip" :selected="sel" :editable="reviewable" @select="sel = $event" />
 
-          <div v-if="reviewable" class="callout" :class="edits.length ? 'info' : ''">
-            <AppIcon :name="edits.length ? 'pencil' : 'info'" />
-            <span class="grow" v-if="!edits.length">小问题可直接在时间轴拖动边界，或在下表修改子任务、起止时间、删除切片；修改后点「修改后通过」即可</span>
-            <span class="grow" v-else><b>已修正 {{ edits.length }} 处：</b>{{ edits.slice(0, 3).join('；') }}{{ edits.length > 3 ? ' 等' : '' }}</span>
-            <a-button v-if="edits.length" size="small" @click="revertEdits">撤销全部修改</a-button>
+          <!-- 可折叠的子任务逐段核对 -->
+          <div class="rv-segs-box">
+            <button type="button" class="rv-segs-toggle" :aria-expanded="segsExpanded" @click="segsExpanded = !segsExpanded">
+              <span class="row" style="gap:6px;align-items:center">
+                <AppIcon :name="segsExpanded ? 'down' : 'right'" size="sm" />
+                <b>逐段核对 ({{ sorted.length }})</b>
+                <span v-if="edits.length" class="tag info" style="font-size:11px">已修正 {{ edits.length }} 处</span>
+                <span v-if="openIssues.length" class="tag warn" style="font-size:11px">{{ openIssues.length }} 个问题</span>
+              </span>
+              <span class="muted" style="font-size:12px">{{ segsExpanded ? '收起' : '展开' }}</span>
+            </button>
+
+            <div v-if="segsExpanded" class="rv-segs-body">
+              <div v-if="reviewable" class="callout" :class="edits.length ? 'info' : ''" style="margin-bottom:8px">
+                <AppIcon :name="edits.length ? 'pencil' : 'info'" />
+                <span class="grow" v-if="!edits.length">小问题可直接在时间轴拖动边界，或在下表修改子任务、起止时间、删除切片；修改后点「修改后通过」即可</span>
+                <span class="grow" v-else><b>已修正 {{ edits.length }} 处：</b>{{ edits.slice(0, 3).join('；') }}{{ edits.length > 3 ? ' 等' : '' }}</span>
+                <a-button v-if="edits.length" size="small" @click="revertEdits">撤销全部修改</a-button>
+              </div>
+
+              <table class="stbl" aria-label="切片明细与问题标记">
+                <thead>
+                  <tr><th style="width:26px" /><th>子任务</th><th style="width:120px">开始 (s)</th><th style="width:120px">结束 (s)</th><th style="width:70px">时长</th><th style="width:220px">问题</th><th style="width:150px">操作</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="s in sorted" :key="s.id" :class="{ sel: sel === s.id, flag: !!issueOf(s) }" @click="sel = s.id">
+                    <td><i class="dot" :style="{ background: colorOf(clip.scen, s.n) }" /></td>
+                    <td>
+                      <a-select v-if="reviewable" v-model:value="s.n" size="small" style="width:100%" aria-label="子任务" :options="subOpts" @click.stop @change="onSegLabelChange(s)" />
+                      <b v-else>{{ s.n }}</b>
+                      <span v-if="!dict.isValid(s.n)" class="tag crit" style="font-size:10.5px;margin-left:4px">非字典</span>
+                    </td>
+                    <td @click.stop><a-input-number v-if="reviewable" :value="s.s" size="small" :min="0" :max="clip.dur" :step="0.1" style="width:100%" aria-label="开始时间" @change="(v: unknown) => setTime(s, 's', v)" /><span v-else class="num">{{ s.s.toFixed(1) }}</span></td>
+                    <td @click.stop><a-input-number v-if="reviewable" :value="s.e" size="small" :min="0" :max="clip.dur" :step="0.1" style="width:100%" aria-label="结束时间" @change="(v: unknown) => setTime(s, 'e', v)" /><span v-else class="num">{{ s.e.toFixed(1) }}</span></td>
+                    <td class="num muted">{{ (s.e - s.s).toFixed(1) }} s</td>
+                    <td>
+                      <template v-if="issueOf(s)">
+                        <span class="tag" :class="SEV[issueOf(s)!.severity]?.[0] || 'warn'" style="font-size:11px">{{ issueOf(s)!.severity_label }}</span>
+                        <span style="font-size:12px;margin-left:4px">{{ issueOf(s)!.issue_type_label }}：{{ issueOf(s)!.description }}</span>
+                      </template>
+                      <span v-else class="muted" style="font-size:12px">—</span>
+                    </td>
+                    <td @click.stop>
+                      <div class="row" style="gap:2px">
+                        <a-button size="small" type="text" @click="t = s.s">定位</a-button>
+                        <template v-if="reviewable">
+                          <a-button v-if="!issueOf(s)" size="small" type="text" @click="openTagIssue(s)">标记</a-button>
+                          <a-button v-else size="small" type="text" @click="removeIssue(s)">取消标记</a-button>
+                          <a-button size="small" type="text" danger @click="delSeg(s)">删除</a-button>
+                        </template>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr v-if="!sorted.length"><td colspan="7" class="muted" style="text-align:center;padding:20px">没有切片</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div style="font-weight:600;font-size:13.5px;margin-top:4px">逐段核对 ({{ sorted.length }})</div>
-          <table class="stbl" aria-label="切片明细与问题标记">
-            <thead>
-              <tr><th style="width:26px" /><th>子任务</th><th style="width:120px">开始 (s)</th><th style="width:120px">结束 (s)</th><th style="width:70px">时长</th><th style="width:220px">问题</th><th style="width:150px">操作</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in sorted" :key="s.id" :class="{ sel: sel === s.id, flag: !!issueOf(s) }" @click="sel = s.id">
-                <td><i class="dot" :style="{ background: colorOf(clip.scen, s.n) }" /></td>
-                <td>
-                  <a-select v-if="reviewable" v-model:value="s.n" size="small" style="width:100%" aria-label="子任务" :options="subOpts" @click.stop @change="onSegLabelChange(s)" />
-                  <b v-else>{{ s.n }}</b>
-                  <span v-if="!dict.isValid(s.n)" class="tag crit" style="font-size:10.5px;margin-left:4px">非字典</span>
-                </td>
-                <td @click.stop><a-input-number v-if="reviewable" :value="s.s" size="small" :min="0" :max="clip.dur" :step="0.1" style="width:100%" aria-label="开始时间" @change="(v: unknown) => setTime(s, 's', v)" /><span v-else class="num">{{ s.s.toFixed(1) }}</span></td>
-                <td @click.stop><a-input-number v-if="reviewable" :value="s.e" size="small" :min="0" :max="clip.dur" :step="0.1" style="width:100%" aria-label="结束时间" @change="(v: unknown) => setTime(s, 'e', v)" /><span v-else class="num">{{ s.e.toFixed(1) }}</span></td>
-                <td class="num muted">{{ (s.e - s.s).toFixed(1) }} s</td>
-                <td>
-                  <template v-if="issueOf(s)">
-                    <span class="tag" :class="SEV[issueOf(s)!.severity]?.[0] || 'warn'" style="font-size:11px">{{ issueOf(s)!.severity_label }}</span>
-                    <span style="font-size:12px;margin-left:4px">{{ issueOf(s)!.issue_type_label }}：{{ issueOf(s)!.description }}</span>
-                  </template>
-                  <span v-else class="muted" style="font-size:12px">—</span>
-                </td>
-                <td @click.stop>
-                  <div class="row" style="gap:2px">
-                    <a-button size="small" type="text" @click="t = s.s">定位</a-button>
-                    <template v-if="reviewable">
-                      <a-button v-if="!issueOf(s)" size="small" type="text" @click="openTagIssue(s)">标记</a-button>
-                      <a-button v-else size="small" type="text" @click="removeIssue(s)">取消标记</a-button>
-                      <a-button size="small" type="text" danger @click="delSeg(s)">删除</a-button>
-                    </template>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!sorted.length"><td colspan="7" class="muted" style="text-align:center;padding:20px">没有切片</td></tr>
-            </tbody>
-          </table>
-
-          <template v-if="view === 'done' && clip.episodeId">
-            <div style="font-weight:600;font-size:13.5px;margin-top:8px">流转过程</div>
-            <EpisodeTimeline :episode-id="clip.episodeId" compact />
-          </template>
+          <!-- 世界坐标系 3D 位姿轨迹 -->
+          <EpisodeWorld3D class="rv-world3d" :signals="signals" :current-ms="t * 1000" :loading="signalsLoading" />
 
           <div v-if="!inPool" class="actbar">
             <template v-if="reviewable">
@@ -893,6 +930,11 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .work { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; }
 .stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rv-segs-box { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); overflow: hidden; }
+.rv-segs-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 0; background: none; color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.rv-segs-toggle:hover { background: var(--surface-3); }
+.rv-segs-body { padding: 8px 12px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.rv-world3d { min-height: 360px; }
 .stbl th { text-align: left; font-weight: 500; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
 .stbl td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .stbl tr.sel td { background: var(--accent-soft); }
