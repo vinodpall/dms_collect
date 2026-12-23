@@ -556,8 +556,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
         <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" />
         <template v-else>
           <div class="row between" style="gap:12px;align-items:center">
-            <div class="row" style="gap:8px;flex-wrap:wrap;min-width:0">
-              <StatusBadge :kind="(CLIP_ST[clip.status]?.[0] || 'info') as BadgeKind" :text="clip.statusLabel" />
+            <div class="row" style="gap:8px;flex-wrap:wrap;min-width:0;align-items:center">
               <a-tooltip
                 v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
                 :title="!clip.taskSuccess && clip.taskFailureReason ? clip.taskFailureReason : undefined"
@@ -567,6 +566,10 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
                 </span>
               </a-tooltip>
               <span v-if="clip.status === 'submitted'" class="tag" :class="clip.prio === 'urgent' || clip.overdue ? 'crit' : ''">{{ clip.prio === 'urgent' ? '加急' : '普通' }}<template v-if="dueText(clip)"> · {{ dueText(clip) }}</template></span>
+              <span v-if="clip.submitNote" class="rv-note-inline" :title="clip.submitNote">
+                <AppIcon name="info" size="sm" />
+                <span class="rv-note-text">说明：{{ clip.submitNote }}</span>
+              </span>
             </div>
             <div class="row" style="gap:8px;flex:none">
               <a-button v-if="clip.episodeId" size="small" @click="timelineOpen = true">
@@ -579,7 +582,6 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
           <div v-if="!inPool && clip.status === 'submitted' && !reviewable && clip.reviewer" class="callout">
             <AppIcon name="user" /><span>已由 {{ clip.reviewer }} 领取审核，当前只读</span>
           </div>
-          <div v-if="clip.submitNote" class="callout"><AppIcon name="info" /><span><b>标注员说明：</b>{{ clip.submitNote }}</span></div>
           <div v-if="clip.rejectReason && clip.status === 'rejected'" class="callout warn" role="alert">
             <AppIcon name="alert" /><span><b>驳回原因：</b>{{ clip.rejectReason }}</span>
           </div>
@@ -925,6 +927,8 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 .rv-segs-toggle:hover { background: var(--surface-3); }
 .rv-segs-body { padding: 8px 12px 12px; border-top: 1px solid var(--line); background: var(--surface); }
 .rv-world3d { min-height: 360px; }
+.rv-note-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); min-width: 0; max-width: 420px; }
+.rv-note-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stbl th { text-align: left; font-weight: 500; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
 .stbl td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .stbl tr.sel td { background: var(--accent-soft); }
