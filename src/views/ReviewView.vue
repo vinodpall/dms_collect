@@ -11,7 +11,7 @@ import SliceTimeline from '@/components/annotate/SliceTimeline.vue'
 import EpisodeTimeline from '@/components/EpisodeTimeline.vue'
 import EpisodeWorld3D from '@/components/tasks/EpisodeWorld3D.vue'
 import ApprovedView from '@/views/ApprovedView.vue'
-import { episodesApi, type EpisodeSignals } from '@/api'
+import { episodesApi, reviewApi, type EpisodeSignals } from '@/api'
 import { fmtT } from '@/components/annotate/motion'
 import { CLIP_ST, colorOf, useAnnotate, type Clip, type Seg } from '@/stores/annotate'
 import {
@@ -202,6 +202,15 @@ const speed = ref(1)
 const sel = ref<number | null>(null)
 let timer: ReturnType<typeof setInterval> | undefined
 
+async function fetchDoneTaskCount() {
+  try {
+    const res = await reviewApi.listItems({ view: 'done', latest_only: true, page: 1, size: 1 })
+    doneTaskCount.value = res?.total ?? 0
+  } catch {
+    /* fallback to summary */
+  }
+}
+
 onMounted(async () => {
   timer = setInterval(() => {
     if (!playing.value || !clip.value || !clip.value.dur) return
@@ -211,7 +220,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey, true)
 
   if (!dict.items.length) dict.fetchAll().catch(() => {})
-  const sum = await rv.fetchSummary()
+  const [sum] = await Promise.all([rv.fetchSummary(), fetchDoneTaskCount()])
   if (sum && sum.mine === 0 && sum.pool > 0) {
     view.value = 'pool'
   }
@@ -429,7 +438,7 @@ async function confirmDecision() {
         redo: '已退回重做，数据回到标注任务池',
       }[dec.v]
     )
-    await loadList(false)
+    await Promise.all([loadList(false), fetchDoneTaskCount()])
   } catch (err: any) {
     toast(err?.message || '提交审核决定失败', { type: 'crit' })
   } finally {
@@ -547,18 +556,26 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
         </template>
       </ClipList>
 
-      <div class="work">
+      <div class="work" :class="{ 'is-empty': !clip }">
         <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" />
         <template v-else>
           <div class="row between" style="gap:12px;align-items:flex-start">
             <div style="min-width:0">
-              <div class="row" style="gap:8px">
+              <div class="row" style="gap:8px;flex-wrap:wrap">
                 <span class="mono ell">{{ clip.id }} · {{ clip.file }}</span>
                 <StatusBadge :kind="(CLIP_ST[clip.status]?.[0] || 'info') as BadgeKind" :text="clip.statusLabel" />
+                <a-tooltip
+                  v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
+                  :title="!clip.taskSuccess && clip.taskFailureReason ? clip.taskFailureReason : undefined"
+                >
+                  <span class="tag" :class="clip.taskSuccess ? 'good' : 'crit'">
+                    {{ clip.taskSuccess ? '任务成功' : '任务失败' }}<template v-if="!clip.taskSuccess && clip.taskFailureReason"> · {{ clip.taskFailureReason }}</template>
+                  </span>
+                </a-tooltip>
                 <span v-if="clip.status === 'submitted'" class="tag" :class="clip.prio === 'urgent' || clip.overdue ? 'crit' : ''">{{ clip.prio === 'urgent' ? '加急' : '普通' }}<template v-if="dueText(clip)"> · {{ dueText(clip) }}</template></span>
               </div>
               <div class="muted" style="font-size:12.5px;margin-top:2px">
-                {{ clip.sceneName || clip.scen || '未分配场景' }} · {{ clip.dur ? clip.dur.toFixed(1) + ' 秒' : '—' }} · 批次 {{ clip.batch || '—' }} · 标注员 {{ clip.owner ?? '-' }}
+                {{ clip.sceneName || clip.scen || '未分配场景' }} · {{ clip.dur ? clip.dur.toFixed(1) + ' 秒' : '—' }}
               </div>
             </div>
             <div class="row" style="gap:8px;flex:none">
@@ -575,18 +592,6 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
           <div v-if="clip.submitNote" class="callout"><AppIcon name="info" /><span><b>标注员说明：</b>{{ clip.submitNote }}</span></div>
           <div v-if="clip.rejectReason && clip.status === 'rejected'" class="callout warn" role="alert">
             <AppIcon name="alert" /><span><b>驳回原因：</b>{{ clip.rejectReason }}</span>
-          </div>
-          <div
-            v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
-            class="callout"
-            :class="clip.taskSuccess ? 'good' : 'crit'"
-          >
-            <AppIcon :name="clip.taskSuccess ? 'check' : 'alert'" />
-            <span>
-              <b>任务结果：{{ clip.taskSuccess ? '成功' : '失败' }}</b>
-              <template v-if="!clip.taskSuccess && clip.taskFailureReason"> · {{ clip.taskFailureReason }}</template>
-              <template v-if="clip.taskJudgedByName">（{{ clip.taskJudgedByName }} 判定）</template>
-            </span>
           </div>
 
           <VideoWall :clip="clip" :t="t" :playing="playing" :speed="speed" :loading="rv.loadingDetail" @refresh="refreshPreview" />
@@ -663,21 +668,17 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
           <!-- 世界坐标系 3D 位姿轨迹 -->
           <EpisodeWorld3D class="rv-world3d" :signals="signals" :current-ms="t * 1000" :loading="signalsLoading" />
 
-          <div v-if="!inPool" class="actbar">
-            <template v-if="reviewable">
-              <a-button danger @click="openDecision('redo')">退回重做</a-button>
-              <a-button danger @click="openDecision('reject')">驳回</a-button>
-              <a-button
-                type="primary"
-                :disabled="fatalN > 0 && !edits.length"
-                :title="fatalN && !edits.length ? '存在致命问题，请直接修正切片或驳回' : undefined"
-                @click="openDecision('approve')"
-              >
-                <AppIcon name="check" size="sm" />{{ edits.length ? '修改后通过' : '通过' }}
-              </a-button>
-            </template>
-            <span v-else-if="clip.status === 'approved'" style="color:var(--good-solid);font-weight:600;display:flex;align-items:center;gap:4px"><AppIcon name="check" size="sm" />{{ clip.statusLabel || '已通过并归档' }}</span>
-            <span v-else-if="clip.status === 'rejected'" class="muted" style="font-size:12px">已驳回给标注员修改</span>
+          <div v-if="reviewable" class="actbar">
+            <a-button danger @click="openDecision('redo')">退回重做</a-button>
+            <a-button danger @click="openDecision('reject')">驳回</a-button>
+            <a-button
+              type="primary"
+              :disabled="fatalN > 0 && !edits.length"
+              :title="fatalN && !edits.length ? '存在致命问题，请直接修正切片或驳回' : undefined"
+              @click="openDecision('approve')"
+            >
+              <AppIcon name="check" size="sm" />{{ edits.length ? '修改后通过' : '通过' }}
+            </a-button>
           </div>
         </template>
       </div>
@@ -928,6 +929,7 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
 <style scoped>
 .ann2 { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 640px; }
 .work { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.work.is-empty { justify-content: center; align-items: center; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; }
 .stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .rv-segs-box { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); overflow: hidden; }
