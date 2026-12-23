@@ -10,6 +10,7 @@ const props = defineProps<{
   playing: boolean
   speed?: number
   loading?: boolean
+  hideBar?: boolean
 }>()
 const emit = defineEmits<{ refresh: [] }>()
 
@@ -104,7 +105,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="vwall-wrap">
-    <div v-if="allVideos.length" class="vwall-bar">
+    <div v-if="!hideBar && allVideos.length" class="vwall-bar">
       <span class="muted" style="font-size:12px">{{ allVideos.length }} 路视频</span>
       <div v-if="hasFisheyeSubset" class="vseg-mini">
         <button type="button" :class="{ active: camView === 'all' }" @click="camView = 'all'">全部 ({{ allVideos.length }})</button>

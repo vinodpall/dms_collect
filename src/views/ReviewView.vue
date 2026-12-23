@@ -234,10 +234,6 @@ function toggle() {
 }
 
 const sorted = computed(() => (clip.value ? clip.value.segs.slice().sort((a, b) => a.s - b.s) : []))
-const coverage = computed(() => {
-  if (!clip.value || !clip.value.dur) return 0
-  return Math.min(100, Math.round((sorted.value.reduce((a, s) => a + Math.max(0, s.e - s.s), 0) / clip.value.dur) * 100))
-})
 
 const openIssues = computed(() => (clip.value ? clip.value.issues.filter((x) => x.open) : []))
 const issueOf = (seg: Seg) =>
@@ -559,24 +555,18 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
       <div class="work" :class="{ 'is-empty': !clip }">
         <EmptyState v-if="!clip" icon="inbox" title="请选择一条数据" />
         <template v-else>
-          <div class="row between" style="gap:12px;align-items:flex-start">
-            <div style="min-width:0">
-              <div class="row" style="gap:8px;flex-wrap:wrap">
-                <span class="mono ell">{{ clip.id }} · {{ clip.file }}</span>
-                <StatusBadge :kind="(CLIP_ST[clip.status]?.[0] || 'info') as BadgeKind" :text="clip.statusLabel" />
-                <a-tooltip
-                  v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
-                  :title="!clip.taskSuccess && clip.taskFailureReason ? clip.taskFailureReason : undefined"
-                >
-                  <span class="tag" :class="clip.taskSuccess ? 'good' : 'crit'">
-                    {{ clip.taskSuccess ? '任务成功' : '任务失败' }}<template v-if="!clip.taskSuccess && clip.taskFailureReason"> · {{ clip.taskFailureReason }}</template>
-                  </span>
-                </a-tooltip>
-                <span v-if="clip.status === 'submitted'" class="tag" :class="clip.prio === 'urgent' || clip.overdue ? 'crit' : ''">{{ clip.prio === 'urgent' ? '加急' : '普通' }}<template v-if="dueText(clip)"> · {{ dueText(clip) }}</template></span>
-              </div>
-              <div class="muted" style="font-size:12.5px;margin-top:2px">
-                {{ clip.sceneName || clip.scen || '未分配场景' }} · {{ clip.dur ? clip.dur.toFixed(1) + ' 秒' : '—' }}
-              </div>
+          <div class="row between" style="gap:12px;align-items:center">
+            <div class="row" style="gap:8px;flex-wrap:wrap;min-width:0">
+              <StatusBadge :kind="(CLIP_ST[clip.status]?.[0] || 'info') as BadgeKind" :text="clip.statusLabel" />
+              <a-tooltip
+                v-if="clip.taskSuccess !== null && clip.taskSuccess !== undefined"
+                :title="!clip.taskSuccess && clip.taskFailureReason ? clip.taskFailureReason : undefined"
+              >
+                <span class="tag" :class="clip.taskSuccess ? 'good' : 'crit'">
+                  {{ clip.taskSuccess ? '任务成功' : '任务失败' }}<template v-if="!clip.taskSuccess && clip.taskFailureReason"> · {{ clip.taskFailureReason }}</template>
+                </span>
+              </a-tooltip>
+              <span v-if="clip.status === 'submitted'" class="tag" :class="clip.prio === 'urgent' || clip.overdue ? 'crit' : ''">{{ clip.prio === 'urgent' ? '加急' : '普通' }}<template v-if="dueText(clip)"> · {{ dueText(clip) }}</template></span>
             </div>
             <div class="row" style="gap:8px;flex:none">
               <a-button v-if="clip.episodeId" size="small" @click="timelineOpen = true">
@@ -594,14 +584,12 @@ const maxVerdict = computed(() => Math.max(1, ...(rv.stats?.decisions || []).map
             <AppIcon name="alert" /><span><b>驳回原因：</b>{{ clip.rejectReason }}</span>
           </div>
 
-          <VideoWall :clip="clip" :t="t" :playing="playing" :speed="speed" :loading="rv.loadingDetail" @refresh="refreshPreview" />
+          <VideoWall :clip="clip" :t="t" :playing="playing" :speed="speed" :loading="rv.loadingDetail" hide-bar @refresh="refreshPreview" />
 
           <div class="row" style="gap:10px;flex-wrap:wrap">
             <a-button type="primary" :disabled="!clip.dur" @click="toggle"><AppIcon :name="playing ? 'pause' : 'play'" />{{ playing ? '暂停' : '播放' }}</a-button>
             <span class="mono num">{{ fmtT(t) }} / {{ fmtT(clip.dur) }}</span>
             <a-select v-model:value="speed" size="small" style="width:76px" aria-label="播放速度" :options="[{ value: 0.5, label: '0.5×' }, { value: 1, label: '1×' }, { value: 2, label: '2×' }]" />
-            <span class="grow" />
-            <span class="muted" style="font-size:12.5px">覆盖率 {{ coverage }}% · 切片 {{ sorted.length }} 个 · 问题 {{ openIssues.length }} 个</span>
           </div>
 
           <SliceTimeline v-model:t="t" :clip="clip" :selected="sel" :editable="reviewable" @select="sel = $event" />
