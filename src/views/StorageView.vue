@@ -128,11 +128,10 @@ function scopeLabel(scope?: string): string {
 
 function growthText(disk: DiskOut): string {
   const g = disk.daily_growth_bytes
-  const suffix = disk.folders_at ? `（明细统计于 ${fmtRelativeTime(disk.folders_at)}）` : ''
-  if (g === null || g === undefined) return `近 7 天采样不足，暂无法估算可用天数${suffix}`
-  if (g > 0) return `近 7 天日均净增 ${fmtBytes(g)}，用于估算可用天数${suffix}`
-  if (g < 0) return `近 7 天日均净减 ${fmtBytes(Math.abs(g))}${suffix}`
-  return `近 7 天容量基本持平${suffix}`
+  if (g === null || g === undefined) return '近 7 天采样不足'
+  if (g > 0) return `近 7 天日均净增 ${fmtBytes(g)}`
+  if (g < 0) return `近 7 天日均净减 ${fmtBytes(Math.abs(g))}`
+  return '近 7 天容量基本持平'
 }
 
 const metrics = computed(() => {
@@ -431,12 +430,17 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div v-if="showFolders && disk.mounted" class="folders">
-                  <p>{{ growthText(disk) }}</p>
-                  <div v-for="folder in disk.folders || []" :key="folder.key || folder.label" class="folder">
-                    <span>{{ folder.label }}</span>
-                    <code v-if="folder.path">{{ folder.path }}</code>
-                    <span v-else />
-                    <b>{{ fmtBytes(folder.size_bytes) }}</b>
+                  <div class="folders-head">
+                    <span>{{ growthText(disk) }}</span>
+                    <span v-if="disk.folders_at">统计于 {{ fmtRelativeTime(disk.folders_at) }}</span>
+                  </div>
+                  <div v-if="disk.folders?.length" class="folder-list">
+                    <div v-for="folder in disk.folders" :key="folder.key || folder.label" class="folder">
+                      <span class="folder-name">{{ folder.label }}</span>
+                      <code v-if="folder.path" class="folder-path" :title="folder.path">{{ folder.path }}</code>
+                      <span v-else />
+                      <b>{{ fmtBytes(folder.size_bytes) }}</b>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -587,6 +591,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  align-items: start;
 }
 header {
   min-height: 54px;
@@ -608,8 +613,8 @@ h2 .ic { color: var(--accent-text); }
 .toggle[aria-expanded="true"] .ic { transform: rotate(180deg); }
 .drives { display: flex; flex-direction: column; }
 .empty-wrap { flex: 1; display: grid; place-items: center; padding: 36px 16px; }
-#volumes { margin: 0 20px; display: grid; flex: 1; grid-template-rows: 1fr 1fr; }
-#volumes article { display: grid; align-content: center; padding: 22px 0; }
+#volumes { margin: 0 20px; display: flex; flex-direction: column; }
+#volumes article { display: flex; flex-direction: column; padding: 20px 0; }
 article + article, .metric + .metric { border-top: 1px solid var(--row-line); }
 .HDD { --disk: var(--cyan); }
 .SSD { --disk: var(--blue); }
@@ -636,10 +641,40 @@ strong { font-size: 27px; font-weight: 600; line-height: 1.2; color: var(--title
 .meter .high { background: var(--warn); }
 .meter .critical { background: var(--crit); }
 .disk-summary { margin-top: 9px; justify-content: space-between; }
-.folders { margin-top: 16px; }
-.folders p { margin-bottom: 6px; }
-.folder { display: grid; grid-template-columns: 7em 1fr auto; gap: 10px; padding: 5px 0; }
-.folder b { font-weight: 500; color: var(--text); }
+.folders {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.folders-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.folder-list {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--row-line);
+  display: flex;
+  flex-direction: column;
+}
+.folder {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 12.5px;
+}
+.folder + .folder { border-top: 1px dashed var(--row-line); }
+.folder-name { color: var(--text); }
+.folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.folder b { font-weight: 500; color: var(--text); white-space: nowrap; }
 code { font: 12px/1.6 var(--font-mono); overflow-wrap: anywhere; }
 .performance { display: flex; flex-direction: column; }
 .metric {
@@ -649,8 +684,7 @@ code { font: 12px/1.6 var(--font-mono); overflow-wrap: anywhere; }
   gap: 14px;
   min-height: 82px;
   margin: 0 20px;
-  flex: 1;
-  padding: 12px 0;
+  padding: 14px 0;
 }
 .metric h3 { font-size: 13px; font-weight: 500; color: var(--muted); }
 .reading { margin-top: 4px; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; }
