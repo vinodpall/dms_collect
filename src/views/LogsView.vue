@@ -37,10 +37,10 @@ const moduleOptions = [
 const auditCols = [
   { title: '序号', key: 'seq', width: 56, align: 'center' as const },
   { title: '操作时间', key: 'time', width: 152, ellipsis: true },
-  { title: '操作人', key: 'user', width: 96, ellipsis: true },
+  { title: '操作人', key: 'user', width: 132, ellipsis: true },
   { title: '业务模块', key: 'moduleName', width: 100, ellipsis: true },
   { title: '操作动作', key: 'action', width: 106, ellipsis: true },
-  { title: '目标对象', key: 'target', ellipsis: true },
+  { title: '目标对象', key: 'target', width: 160, ellipsis: true },
   { title: '状态', key: 'status', width: 86, align: 'center' as const },
   { title: '业务说明', key: 'summary', ellipsis: true },
   { title: '操作', key: 'act', width: 78, align: 'center' as const },
@@ -185,11 +185,10 @@ const algLevelOptions = ref<ProcLogOption[]>([
 const algStageOptions = ref<ProcLogOption[]>([])
 
 const algCols = [
-  { title: '日志编号', key: 'code', width: 112, ellipsis: true },
   { title: '处理对象 / 批次', key: 'target', ellipsis: true },
   { title: '记录时间', key: 'time', width: 148, ellipsis: true },
+  { title: '操作人', key: 'operator', width: 116, ellipsis: true },
   { title: '处理阶段', key: 'stage', width: 148, ellipsis: true },
-  { title: '处理节点', key: 'node', ellipsis: true },
   { title: '级别', key: 'level', width: 76, align: 'center' as const },
   { title: '状态', key: 'state', width: 86, align: 'center' as const },
   { title: '耗时', key: 'durationMs', width: 86 },
@@ -475,7 +474,7 @@ async function exportAlgCsv() {
           v-model:value="algSearch"
           class="grow"
           allow-clear
-          placeholder="搜索日志编号 (ALG-...) / 批次号 / 数据名 / 处理节点 / 失败原因"
+          placeholder="搜索批次号 / 数据名 / 失败原因"
           aria-label="搜索算法处理日志"
         >
           <template #prefix><AppIcon name="search" /></template>
@@ -503,10 +502,7 @@ async function exportAlgCsv() {
         }"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'code'">
-            <span class="mono cell-ellipsis" :title="record.code">{{ record.code }}</span>
-          </template>
-          <template v-else-if="column.key === 'target'">
+          <template v-if="column.key === 'target'">
             <span class="mono cell-ellipsis" style="font-size:12px" :title="record.target || record.batch_code || ''">
               {{ record.target || record.batch_code || '—' }}
             </span>
@@ -514,11 +510,17 @@ async function exportAlgCsv() {
           <template v-else-if="column.key === 'time'">
             <span class="num muted cell-ellipsis" style="font-size:12px" :title="fmtLogTime(record.time)">{{ fmtLogTime(record.time) }}</span>
           </template>
+          <template v-else-if="column.key === 'operator'">
+            <span
+              class="cell-ellipsis"
+              :class="{ muted: !(record.user_name || record.triggered_by_name || record.operator_name) }"
+              :title="record.user_name || record.triggered_by_name || record.operator_name || ''"
+            >
+              {{ record.user_name || record.triggered_by_name || record.operator_name || '—' }}
+            </span>
+          </template>
           <template v-else-if="column.key === 'stage'">
             <span class="tag info">{{ record.stage_label || record.stage }}</span>
-          </template>
-          <template v-else-if="column.key === 'node'">
-            <span class="mono muted cell-ellipsis" style="font-size:12px" :title="record.node || ''">{{ record.node || '—' }}</span>
           </template>
           <template v-else-if="column.key === 'level'">
             <span class="tag" :class="record.level === 'INFO' ? 'good' : record.level === 'WARN' ? 'warn' : 'crit'">{{ record.level }}</span>

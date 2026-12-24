@@ -90,6 +90,9 @@ export interface ProcLogItem {
   finished_at?: string | null
   duration_ms?: number | null
   message: string
+  user_name?: string | null
+  triggered_by_name?: string | null
+  operator_name?: string | null
 }
 
 export interface ProcLogDetail extends ProcLogItem {

@@ -386,7 +386,7 @@ onMounted(() => {
         </div>
       </div>
     </template>
-    <a-button :disabled="!mayEdit" :title="dis" @click="openLocalUploadDrawer"><AppIcon name="layers" size="sm" />本地目录上传</a-button>
+    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openLocalUploadDrawer"><AppIcon name="layers" size="sm" />本地目录上传</a-button>
     <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openServerImportDrawer"><AppIcon name="drive" size="sm" />服务器目录导入</a-button>
     <a-tooltip title="当前阶段暂未对接手动新建采集任务接口">
       <a-button disabled><AppIcon name="plus" size="sm" />新建任务</a-button>

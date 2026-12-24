@@ -134,6 +134,11 @@ function growthText(disk: DiskOut): string {
   return '近 7 天容量基本持平'
 }
 
+function folderShare(sizeBytes: number | null | undefined, disk: DiskOut): number {
+  if (!sizeBytes || !disk.used_bytes || disk.used_bytes <= 0) return 0
+  return Math.min(100, Math.max(0, +((sizeBytes / disk.used_bytes) * 100).toFixed(1)))
+}
+
 const metrics = computed(() => {
   const m = server.value?.metrics
   const s = m?.series
@@ -331,12 +336,17 @@ onBeforeUnmount(() => {
               v-for="item in servers"
               :key="item.key"
               type="button"
+              :class="{ 'is-off': !item.online }"
               :aria-pressed="server.key === item.key"
               @click="selectedKey = item.key"
             >
-              <AppIcon name="drive" />{{ item.name }}
+              <span class="srv-dot" :class="item.state" :title="item.state_label" />
+              <span>{{ item.name }}</span>
+              <span v-if="!item.online" class="srv-state" :class="item.state === 'offline' ? 'critical' : 'muted'">
+                {{ item.state_label }}
+              </span>
               <span
-                v-if="item.warnings?.length"
+                v-else-if="item.warnings?.length"
                 :class="item.level === 'crit' ? 'critical' : 'notice'"
                 :title="item.warnings.join('、')"
               >
@@ -368,11 +378,9 @@ onBeforeUnmount(() => {
                 v-if="server.disks?.length"
                 class="toggle"
                 type="button"
-                :aria-expanded="showFolders"
-                aria-controls="volumes"
-                @click="showFolders = !showFolders"
+                @click="showFolders = true"
               >
-                {{ showFolders ? '收起明细' : '空间明细' }}<AppIcon name="down" size="sm" />
+                空间明细<AppIcon name="right" size="sm" />
               </button>
             </header>
             <div v-if="server.disks?.length" id="volumes">
@@ -427,20 +435,6 @@ onBeforeUnmount(() => {
                         <span class="mono">{{ disk.mount }}</span>
                       </div>
                     </template>
-                  </div>
-                </div>
-                <div v-if="showFolders && disk.mounted" class="folders">
-                  <div class="folders-head">
-                    <span>{{ growthText(disk) }}</span>
-                    <span v-if="disk.folders_at">统计于 {{ fmtRelativeTime(disk.folders_at) }}</span>
-                  </div>
-                  <div v-if="disk.folders?.length" class="folder-list">
-                    <div v-for="folder in disk.folders" :key="folder.key || folder.label" class="folder">
-                      <span class="folder-name">{{ folder.label }}</span>
-                      <code v-if="folder.path" class="folder-path" :title="folder.path">{{ folder.path }}</code>
-                      <span v-else />
-                      <b>{{ fmtBytes(folder.size_bytes) }}</b>
-                    </div>
                   </div>
                 </div>
               </article>
@@ -560,6 +554,82 @@ onBeforeUnmount(() => {
       @save="handleSaveSettings"
       @start="handleStartBackup"
     />
+
+    <a-drawer
+      :open="showFolders"
+      placement="right"
+      :width="'min(580px, 94vw)'"
+      :destroy-on-close="true"
+      @close="showFolders = false"
+    >
+      <template #title>
+        <div class="row" style="gap:8px;align-items:center">
+          <span>空间明细</span>
+          <span v-if="server" class="tag mono" style="font-size:11.5px;font-weight:500">{{ server.name }}</span>
+          <span v-if="server" class="muted" style="font-size:12px;font-weight:400">{{ server.role }}</span>
+        </div>
+      </template>
+
+      <div v-if="server?.disks?.length" class="fd-list">
+        <section v-for="disk in server.disks" :key="disk.key" class="fd-card" :class="diskKind(disk)">
+          <div class="fd-top">
+            <div class="fd-title">
+              <b>{{ disk.label }}</b>
+              <span class="fd-kind">{{ disk.kind }}</span>
+              <span class="mono muted fd-mount">{{ disk.mount }}</span>
+            </div>
+            <span v-if="disk.mounted" class="mono fd-pct" :class="{ notice: disk.level === 'warn', critical: disk.level === 'crit' }">
+              {{ disk.used_percent != null ? disk.used_percent.toFixed(1) + '%' : '—' }}
+            </span>
+            <span v-else class="muted" style="font-size:12.5px">未挂载</span>
+          </div>
+
+          <template v-if="disk.mounted">
+            <div class="meter fd-meter">
+              <div
+                :class="{ high: disk.level === 'warn', critical: disk.level === 'crit' }"
+                :style="{ width: Math.min(100, Math.max(0, disk.used_percent ?? 0)) + '%' }"
+              />
+            </div>
+
+            <div class="fd-kpis">
+              <span>已用 <b class="mono">{{ fmtBytes(disk.used_bytes) }}</b></span>
+              <span>可用 <b class="mono">{{ fmtBytes(disk.free_bytes) }}</b></span>
+              <span>共 <b class="mono">{{ fmtBytes(disk.total_bytes) }}</b></span>
+              <span class="fd-growth muted">{{ growthText(disk) }}</span>
+            </div>
+
+            <div v-if="disk.folders?.length" class="fd-section">
+              <div class="fd-sec-head muted">
+                <span>目录分布（{{ disk.folders.length }}）</span>
+                <span v-if="disk.folders_at">统计于 {{ fmtRelativeTime(disk.folders_at) }}</span>
+              </div>
+              <div class="fd-rows">
+                <div v-for="folder in disk.folders" :key="folder.key || folder.label" class="fd-row">
+                  <div class="fd-row-top">
+                    <div class="fd-row-left">
+                      <span class="fd-row-name">{{ folder.label }}</span>
+                      <code v-if="folder.path" class="fd-row-path" :title="folder.path">{{ folder.path }}</code>
+                    </div>
+                    <div class="fd-row-right mono">
+                      <b>{{ fmtBytes(folder.size_bytes) }}</b>
+                      <span v-if="folderShare(folder.size_bytes, disk) >= 0.1" class="muted">
+                        {{ folderShare(folder.size_bytes, disk) }}%
+                      </span>
+                    </div>
+                  </div>
+                  <div class="fd-row-bar">
+                    <i :style="{ width: Math.max(folder.size_bytes ? 1 : 0, folderShare(folder.size_bytes, disk)) + '%' }" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="fd-empty-note muted">暂无目录占用明细</div>
+          </template>
+        </section>
+      </div>
+      <EmptyState v-else icon="drive" title="暂无磁盘数据" />
+    </a-drawer>
   </div>
 </template>
 
@@ -583,7 +653,12 @@ onBeforeUnmount(() => {
 }
 .sample { margin-right: 6px; }
 .server-strip { flex-wrap: wrap; gap: 12px 20px; }
-.seg > button { height: 34px; gap: 9px; padding: 0 18px; font-size: 14px; }
+.seg > button { height: 34px; gap: 8px; padding: 0 16px; font-size: 14px; }
+.seg > button.is-off:not([aria-pressed="true"]) { opacity: 0.78; }
+.srv-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.srv-dot.online { background: var(--good-solid); box-shadow: 0 0 0 2px color-mix(in srgb, var(--good-solid) 24%, transparent); }
+.srv-dot.offline { background: var(--crit); box-shadow: 0 0 0 2px color-mix(in srgb, var(--crit) 24%, transparent); }
+.srv-state { font-size: 11.5px; font-weight: 500; }
 .identity { flex-wrap: wrap; gap: 10px; }
 .identity b { font-weight: 500; color: var(--text); font-size: 14px; }
 .identity .badge { margin-right: 4px; }
@@ -591,7 +666,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
-  align-items: start;
+  align-items: stretch;
 }
 header {
   min-height: 54px;
@@ -613,8 +688,8 @@ h2 .ic { color: var(--accent-text); }
 .toggle[aria-expanded="true"] .ic { transform: rotate(180deg); }
 .drives { display: flex; flex-direction: column; }
 .empty-wrap { flex: 1; display: grid; place-items: center; padding: 36px 16px; }
-#volumes { margin: 0 20px; display: flex; flex-direction: column; }
-#volumes article { display: flex; flex-direction: column; padding: 20px 0; }
+#volumes { margin: 0 20px; display: flex; flex-direction: column; flex: 1; }
+#volumes article { display: flex; flex-direction: column; justify-content: center; flex: 1; padding: 20px 0; }
 article + article, .metric + .metric { border-top: 1px solid var(--row-line); }
 .HDD { --disk: var(--cyan); }
 .SSD { --disk: var(--blue); }
@@ -641,40 +716,93 @@ strong { font-size: 27px; font-weight: 600; line-height: 1.2; color: var(--title
 .meter .high { background: var(--warn); }
 .meter .critical { background: var(--crit); }
 .disk-summary { margin-top: 9px; justify-content: space-between; }
-.folders {
-  margin-top: 14px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--surface-2);
+.fd-list { display: flex; flex-direction: column; gap: 16px; }
+.fd-card {
   border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.folders-head {
+.fd-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fd-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.fd-title b { font-size: 14.5px; color: var(--title); font-weight: 600; }
+.fd-kind {
+  font: 600 11px var(--font-mono);
+  color: var(--disk);
+  background: color-mix(in srgb, var(--disk) 12%, transparent);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.fd-mount { font-size: 11.5px; }
+.fd-pct { font-size: 16px; font-weight: 600; color: var(--title); }
+.fd-meter { height: 6px; border-radius: 999px; }
+.fd-kpis {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 14px;
+  flex-wrap: wrap;
   font-size: 12px;
   color: var(--muted);
 }
-.folder-list {
-  margin-top: 8px;
-  padding-top: 6px;
+.fd-kpis b { font-weight: 500; color: var(--text); }
+.fd-growth { margin-left: auto; }
+.fd-section {
+  margin-top: 2px;
+  padding-top: 10px;
   border-top: 1px solid var(--row-line);
   display: flex;
   flex-direction: column;
+  gap: 8px;
 }
-.folder {
-  display: grid;
-  grid-template-columns: 7em minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 0;
+.fd-sec-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+.fd-rows { display: flex; flex-direction: column; gap: 4px; }
+.fd-row {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fd-row-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fd-row-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; }
+.fd-row-name { font-size: 12.5px; font-weight: 500; color: var(--text); white-space: nowrap; flex: none; }
+.fd-row-path {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fd-row-right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   font-size: 12.5px;
+  white-space: nowrap;
+  flex: none;
 }
-.folder + .folder { border-top: 1px dashed var(--row-line); }
-.folder-name { color: var(--text); }
-.folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.folder b { font-weight: 500; color: var(--text); white-space: nowrap; }
+.fd-row-right b { font-weight: 600; color: var(--text); }
+.fd-row-right span { font-size: 11px; }
+.fd-row-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.fd-row-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--disk);
+  opacity: 0.85;
+}
+.fd-empty-note { font-size: 12px; padding-top: 4px; }
 code { font: 12px/1.6 var(--font-mono); overflow-wrap: anywhere; }
 .performance { display: flex; flex-direction: column; }
 .metric {
