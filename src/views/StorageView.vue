@@ -578,27 +578,11 @@ onBeforeUnmount(() => {
               <span class="fd-kind">{{ disk.kind }}</span>
               <span class="mono muted fd-mount">{{ disk.mount }}</span>
             </div>
-            <span v-if="disk.mounted" class="mono fd-pct" :class="{ notice: disk.level === 'warn', critical: disk.level === 'crit' }">
-              {{ disk.used_percent != null ? disk.used_percent.toFixed(1) + '%' : '—' }}
-            </span>
-            <span v-else class="muted" style="font-size:12.5px">未挂载</span>
+            <span v-if="disk.mounted" class="fd-growth muted">{{ growthText(disk) }}</span>
+            <span v-else class="muted" style="font-size:12px">未挂载</span>
           </div>
 
           <template v-if="disk.mounted">
-            <div class="meter fd-meter">
-              <div
-                :class="{ high: disk.level === 'warn', critical: disk.level === 'crit' }"
-                :style="{ width: Math.min(100, Math.max(0, disk.used_percent ?? 0)) + '%' }"
-              />
-            </div>
-
-            <div class="fd-kpis">
-              <span>已用 <b class="mono">{{ fmtBytes(disk.used_bytes) }}</b></span>
-              <span>可用 <b class="mono">{{ fmtBytes(disk.free_bytes) }}</b></span>
-              <span>共 <b class="mono">{{ fmtBytes(disk.total_bytes) }}</b></span>
-              <span class="fd-growth muted">{{ growthText(disk) }}</span>
-            </div>
-
             <div v-if="disk.folders?.length" class="fd-section">
               <div class="fd-sec-head muted">
                 <span>目录分布（{{ disk.folders.length }}）</span>
@@ -737,18 +721,7 @@ strong { font-size: 27px; font-weight: 600; line-height: 1.2; color: var(--title
   border-radius: 4px;
 }
 .fd-mount { font-size: 11.5px; }
-.fd-pct { font-size: 16px; font-weight: 600; color: var(--title); }
-.fd-meter { height: 6px; border-radius: 999px; }
-.fd-kpis {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--muted);
-}
-.fd-kpis b { font-weight: 500; color: var(--text); }
-.fd-growth { margin-left: auto; }
+.fd-growth { font-size: 12px; white-space: nowrap; }
 .fd-section {
   margin-top: 2px;
   padding-top: 10px;
