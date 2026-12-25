@@ -31,6 +31,7 @@ const moduleOptions = [
   { value: 'stations', label: '工位配置' },
   { value: 'dict', label: '标注字典' },
   { value: 'scenes', label: '采集场景' },
+  { value: 'collect', label: '采集任务' },
   { value: 'system', label: '系统管理' },
 ]
 

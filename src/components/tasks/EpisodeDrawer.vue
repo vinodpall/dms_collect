@@ -34,8 +34,9 @@ const signalsError = ref('')
 const refreshingPreview = ref(false)
 const camView = ref<'all' | 'fisheye'>('all')
 const showWorld3D = ref(true)
-const activeSection = ref<'signals' | 'channels' | 'meta' | 'timeline'>('signals')
+const activeSection = ref<'signals' | 'charts' | 'channels' | 'meta' | 'timeline'>('signals')
 const sideFilter = ref<'all' | 'left' | 'right' | 'other'>('all')
+const groupTypeFilter = ref<'all' | 'pose' | 'joint' | 'hand' | 'wrench' | 'tactile'>('all')
 
 /* 播放同步状态 */
 const playing = ref(false)
@@ -398,11 +399,24 @@ onBeforeUnmount(() => {
 
 const filteredGroups = computed(() => {
   const groups = signals.value?.groups ?? []
-  if (sideFilter.value === 'all') return groups
   return groups.filter((g) => {
-    if (sideFilter.value === 'left') return g.key.startsWith('left.') || g.label.includes('左手')
-    if (sideFilter.value === 'right') return g.key.startsWith('right.') || g.label.includes('右手')
-    return !g.key.startsWith('left.') && !g.key.startsWith('right.') && !g.label.includes('左手') && !g.label.includes('右手')
+    if (sideFilter.value === 'left' && !(g.key.startsWith('left.') || g.label.includes('左手') || g.label.includes('左臂'))) {
+      return false
+    }
+    if (sideFilter.value === 'right' && !(g.key.startsWith('right.') || g.label.includes('右手') || g.label.includes('右臂'))) {
+      return false
+    }
+    if (
+      sideFilter.value === 'other' &&
+      (g.key.startsWith('left.') || g.key.startsWith('right.') || g.label.includes('左手') || g.label.includes('右手') || g.label.includes('左臂') || g.label.includes('右臂'))
+    ) {
+      return false
+    }
+    if (groupTypeFilter.value !== 'all') {
+      const k = g.key.toLowerCase()
+      if (!k.includes(groupTypeFilter.value)) return false
+    }
+    return true
   })
 })
 
@@ -410,6 +424,15 @@ const hasSideGroups = computed(() => {
   const groups = signals.value?.groups ?? []
   return groups.some((g) => g.key.startsWith('left.') || g.key.startsWith('right.'))
 })
+
+const GROUP_TYPE_OPTS = [
+  { value: 'all', label: '全部分组' },
+  { value: 'pose', label: '位姿' },
+  { value: 'joint', label: '关节角' },
+  { value: 'hand', label: '手部' },
+  { value: 'wrench', label: '力与力矩' },
+  { value: 'tactile', label: '触觉' },
+]
 
 const metaDevices = computed<any[]>(() => {
   const devs = detail.value?.meta?.devices
@@ -600,6 +623,16 @@ const channelCols = [
               type="button"
               role="tab"
               class="cyber-tab-item"
+              :class="{ active: activeSection === 'charts' }"
+              @click="activeSection = 'charts'"
+            >
+              <AppIcon name="bolt" size="sm" />
+              <span>传感器曲线</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="cyber-tab-item"
               :class="{ active: activeSection === 'channels' }"
               @click="activeSection = 'channels'"
             >
@@ -644,6 +677,52 @@ const channelCols = [
             :current-ms="currentMs"
             :loading="signalsLoading"
           />
+        </div>
+
+        <!-- 传感器曲线区 -->
+        <div v-else-if="activeSection === 'charts'" class="ep-section">
+          <a-spin :spinning="signalsLoading">
+            <EmptyState
+              v-if="signalsError"
+              icon="alert"
+              title="曲线数据加载失败"
+              :desc="signalsError"
+            />
+            <template v-else-if="signals?.groups?.length">
+              <div class="ep-chart-bar">
+                <a-radio-group v-if="hasSideGroups" v-model:value="sideFilter" size="small" button-style="solid">
+                  <a-radio-button value="all">全部</a-radio-button>
+                  <a-radio-button value="left">左臂 / 左手</a-radio-button>
+                  <a-radio-button value="right">右臂 / 右手</a-radio-button>
+                  <a-radio-button value="other">其他</a-radio-button>
+                </a-radio-group>
+                <a-select
+                  v-model:value="groupTypeFilter"
+                  size="small"
+                  style="width:130px"
+                  aria-label="曲线分组"
+                  :options="GROUP_TYPE_OPTS"
+                />
+                <span class="muted" style="font-size:12px;margin-left:auto">
+                  共 {{ filteredGroups.length }} 组 · 点击曲线可联动视频播放位置
+                </span>
+              </div>
+              <div v-if="filteredGroups.length" class="ep-chart-list">
+                <SignalGroupChart
+                  v-for="g in filteredGroups"
+                  :key="g.key"
+                  :group="g"
+                  :t="signals.t"
+                  :duration-ms="signals.duration_ms || durationMs"
+                  :rate-hz="signals.rate_hz"
+                  :current-ms="currentMs"
+                  @seek="seekTo"
+                />
+              </div>
+              <EmptyState v-else icon="filter" title="当前筛选条件下没有曲线分组" />
+            </template>
+            <EmptyState v-else-if="!signalsLoading" icon="activity" title="当前数据暂无多模态传感器曲线" />
+          </a-spin>
         </div>
 
         <!-- 通道清单 -->
@@ -852,6 +931,18 @@ const channelCols = [
   gap: 10px;
   margin-bottom: 10px;
   flex-wrap: wrap;
+}
+.ep-chart-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ep-chart-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 .ep-sig-hint {
   font-size: 12px;

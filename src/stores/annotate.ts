@@ -50,6 +50,7 @@ export interface Clip {
   id: string
   episodeId: number
   file: string
+  source?: string | null
   sceneId: number
   scen: ScenKey
   sceneName: string
@@ -165,6 +166,7 @@ export function mapItemToClip(item: AnnotationItemOut & Partial<AnnotationItemDe
     id: item.code || `C-${item.id}`,
     episodeId: item.episode_id,
     file: item.file_name || item.code || `episode_${item.episode_id}`,
+    source: item.source ?? existing?.source ?? null,
     sceneId: item.scene_id,
     scen: (item.scene_key as ScenKey) || existing?.scen || '',
     sceneName: item.scene_name || existing?.sceneName || '',

@@ -1,481 +1,435 @@
 <script setup lang="ts">
-/**
- * 新建采集任务弹窗（TaskWizard）—— 精简 2 步流程：
- * 步骤 1：基础信息与场景（场景、采集模式、任务名称、操作员、目标数据集、指令与备注）
- * 步骤 2：工位与设备绑定（按工位套装一键选定或按槽位勾选在线设备 + 底部紧凑任务摘要）
- * 注：当前入口在 TasksView 中按计划保持置灰态，待后端任务创建 API 就绪后可直接放开使用。
- */
 import { computed, reactive, ref, watch } from 'vue'
-import AppIcon from '@/components/AppIcon.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
-import { MODE_SLOTS, MODES, OPS, type DevSlot, type ModeKey, type ScenKey } from '@/constants'
-import { DEF_PARAMS, useTasks } from '@/stores/tasks'
-import { useDatasets } from '@/stores/datasets'
-import { useSession } from '@/stores/session'
+import {
+  datasetsApi,
+  tasksApi,
+  usersApi,
+  type CollectTaskItem,
+  type CollectTaskPayload,
+  type DatasetOptionOut,
+  type SceneItem,
+  type UserItem,
+} from '@/api'
 import { useDict } from '@/stores/dict'
-import { DV_ST, KITS, sizeOf, useDevices, type Device } from '@/stores/devices'
-import type { SceneItem } from '@/api'
+import { useSession } from '@/stores/session'
+import { toast } from '@/composables/toast'
 
-const props = defineProps<{ open: boolean }>()
-const emit = defineEmits<{ close: []; done: [id: string] }>()
+const props = defineProps<{
+  open: boolean
+  task?: CollectTaskItem | null
+}>()
 
-const tasks = useTasks()
-const dv = useDevices()
-const ds = useDatasets()
-const session = useSession()
+const emit = defineEmits<{
+  close: []
+  saved: [task: CollectTaskItem]
+}>()
+
 const dict = useDict()
+const session = useSession()
 
-const step = ref<1 | 2>(1)
-const STEP_LABELS = ['任务与场景配置', '工位与设备绑定']
+const isEdit = computed(() => Boolean(props.task?.id))
+const modalTitle = computed(() => (isEdit.value ? `编辑采集任务 #${props.task?.id}` : '新建采集任务'))
 
-const sceneList = computed<SceneItem[]>(() => {
-  const active = (dict.scenes || []).filter((s) => s.is_active)
-  if (active.length > 0) return active
-  return [
-    {
-      id: 1,
-      scene_key: 'qmd',
-      code: 'VR_QMD',
-      name: '轮毂气密性检测',
-      short_name: '气密性检测',
-      default_mode: 'vr',
-      dur_min_s: 10,
-      dur_max_s: 40,
-      reset_desc: '轮毂工件摆放到位、气密工装复位、压力表归零',
-      lang_template: '对轮毂进行气密性检测',
-      specs: ['18', '19', '20'],
-      is_active: true,
-      sort_order: 1,
-      created_at: '',
-    },
-    {
-      id: 2,
-      scene_key: 'fhd',
-      code: 'UMI_FHD',
-      name: '防护堵安装',
-      short_name: '防护堵安装',
-      default_mode: 'umi',
-      dur_min_s: 6,
-      dur_max_s: 30,
-      reset_desc: '防护堵料盒补满、轮毂回到安装工位',
-      lang_template: '将防护堵安装到轮毂气阀孔',
-      specs: ['18', '19', '20'],
-      is_active: true,
-      sort_order: 2,
-      created_at: '',
-    },
-  ]
-})
+const datasetOpts = ref<DatasetOptionOut[]>([])
+const datasetLoading = ref(false)
+const userOpts = ref<UserItem[]>([])
+const usersLoading = ref(false)
+const submitting = ref(false)
+const langDirty = ref(false)
 
-const curScene = computed(() => sceneList.value.find((s) => s.scene_key === w.scen) || sceneList.value[0] || null)
+const canPickOperator = computed(() => session.allowed('users'))
+const sceneList = computed<SceneItem[]>(() => (dict.scenes || []).filter((s) => s.is_active))
 
-const blank = () => ({
-  scen: 'qmd' as ScenKey,
-  mode: 'vr' as ModeKey,
+const form = reactive({
   name: '',
+  scene_id: undefined as number | undefined,
+  spec: '',
+  dsMode: 'existing' as 'existing' | 'new',
+  dataset_id: undefined as number | undefined,
+  dataset_name: '',
+  target_count: 50 as number | undefined,
+  operator_id: undefined as number | undefined,
+  lang_instruction: '',
   note: '',
-  op: 0,
-  devices: [] as string[],
-  dsMode: 'pick' as 'pick' | 'new',
-  datasetId: '',
-  dsName: '',
-  params: { ...DEF_PARAMS },
-  lang: '',
 })
 
-const w = reactive(blank())
-const err = reactive({ name: '', dataset: '', devices: '' })
+const err = reactive({
+  name: '',
+  scene: '',
+  dataset: '',
+})
 
-const slots = computed<DevSlot[]>(() => MODE_SLOTS[w.mode] || MODE_SLOTS.vr || [])
-const slotDevs = (s: DevSlot) => dv.ofTypes(s.types)
-const picked = computed(() => w.devices.map((id) => dv.byId(id)).filter((d): d is Device => !!d))
-const inSlot = (s: DevSlot) => picked.value.filter((d) => s.types.includes(d.type))
-const occ = (d: Device) => tasks.occupant(d.id)
-const selectable = (d: Device) => d.st === 'online' && !occ(d)
-const kits = computed(() => KITS.filter((k) => k.mode === w.mode))
-const allScenDs = computed(() => ds.list.filter((d) => d.scen === w.scen))
+const curScene = computed(() =>
+  sceneList.value.find((s) => s.id === form.scene_id) ||
+  (dict.scenes || []).find((s) => s.id === form.scene_id) ||
+  null,
+)
 
-function applyKit(id: string) {
-  const k = KITS.find((x) => x.id === id)
-  if (!k) return
-  w.devices = k.devices.filter((d) => {
-    const x = dv.byId(d)
-    return x && selectable(x)
-  })
-  err.devices = ''
+const specOptions = computed(() =>
+  (curScene.value?.specs || []).map((v) => ({ value: String(v) })),
+)
+
+const datasetSelectOpts = computed(() =>
+  datasetOpts.value.map((d) => ({ value: d.id, label: `${d.code} · ${d.name}` })),
+)
+
+const operatorSelectOpts = computed(() =>
+  userOpts.value.map((u) => ({
+    value: u.id,
+    label: `${u.full_name} (${u.username})`,
+  })),
+)
+
+async function loadDatasetOptions(sceneId?: number) {
+  datasetLoading.value = true
+  try {
+    const opts = await datasetsApi.getOptions(sceneId ? { scene_id: sceneId } : undefined)
+    datasetOpts.value = Array.isArray(opts) ? opts : []
+    if (!isEdit.value) {
+      if (datasetOpts.value.length === 0) {
+        form.dataset_id = undefined
+        if (form.dsMode === 'existing') form.dsMode = 'new'
+      } else if (form.dsMode === 'existing' && !datasetOpts.value.some((d) => d.id === form.dataset_id)) {
+        form.dataset_id = datasetOpts.value[0]?.id
+      }
+    } else if (
+      form.dsMode === 'existing' &&
+      form.dataset_id != null &&
+      !datasetOpts.value.some((d) => d.id === form.dataset_id) &&
+      props.task?.dataset_name
+    ) {
+      // Keep original dataset visible if filtered out
+      datasetOpts.value = [
+        {
+          id: form.dataset_id,
+          code: props.task.dataset_code || `#${form.dataset_id}`,
+          name: props.task.dataset_name,
+          scene_id: form.scene_id || 0,
+          status: '',
+        },
+        ...datasetOpts.value,
+      ]
+    }
+  } catch {
+    datasetOpts.value = []
+    if (!isEdit.value) form.dataset_id = undefined
+  } finally {
+    datasetLoading.value = false
+  }
 }
 
-function syncFromScene(sKey: string) {
-  const s = sceneList.value.find((x) => x.scene_key === sKey) || sceneList.value[0]
-  if (!s) return
-  w.mode = (s.default_mode as ModeKey) || 'vr'
-  w.lang = s.lang_template || ''
-  w.name = `${s.short_name || s.name} · 新批次`
-  const firstDs = allScenDs.value.find((d) => d.status !== 'published') ?? allScenDs.value[0]
-  if (firstDs) {
-    w.dsMode = 'pick'
-    w.datasetId = firstDs.id
+async function loadUsersIfAllowed() {
+  if (!canPickOperator.value || userOpts.value.length) return
+  usersLoading.value = true
+  try {
+    const res = await usersApi.list({ page: 1, size: 100, is_active: true })
+    userOpts.value = Array.isArray(res?.items) ? res.items : []
+  } catch {
+    userOpts.value = []
+  } finally {
+    usersLoading.value = false
+  }
+}
+
+function clearErrors() {
+  err.name = ''
+  err.scene = ''
+  err.dataset = ''
+}
+
+function initForm() {
+  clearErrors()
+  langDirty.value = false
+  if (props.task) {
+    form.name = props.task.name || ''
+    form.scene_id = props.task.scene_id
+    form.spec = props.task.spec || ''
+    form.dsMode = props.task.dataset_id ? 'existing' : 'new'
+    form.dataset_id = props.task.dataset_id ?? undefined
+    form.dataset_name = ''
+    form.target_count = props.task.target_count ?? 50
+    form.operator_id = props.task.operator_id ?? undefined
+    form.lang_instruction = props.task.lang_instruction || ''
+    form.note = props.task.note || ''
+    langDirty.value = true
   } else {
-    w.dsMode = 'new'
-    w.dsName = `${s.short_name || s.name}数据集`
+    const firstScene = sceneList.value[0] || dict.scenes[0]
+    form.name = ''
+    form.scene_id = firstScene?.id
+    form.spec = firstScene?.specs?.[0] ? String(firstScene.specs[0]) : ''
+    form.dsMode = 'existing'
+    form.dataset_id = undefined
+    form.dataset_name = ''
+    form.target_count = 50
+    form.operator_id = undefined
+    form.lang_instruction = firstScene?.lang_template || ''
+    form.note = ''
   }
 }
 
 watch(
   () => props.open,
-  (v) => {
-    if (!v) return
-    step.value = 1
-    Object.assign(w, blank())
-    err.name = err.dataset = err.devices = ''
-    const firstKey = sceneList.value[0]?.scene_key || 'qmd'
-    w.scen = firstKey
-    syncFromScene(firstKey)
-    applyKit(kits.value[0]?.id ?? '')
-  }
+  async (open) => {
+    if (!open) return
+    if (!dict.scenes.length) {
+      await dict.fetchAll().catch(() => {})
+    }
+    initForm()
+    await Promise.all([loadDatasetOptions(form.scene_id), loadUsersIfAllowed()])
+  },
+  { immediate: true },
 )
 
 watch(
-  () => w.scen,
-  (newKey) => syncFromScene(newKey)
+  () => form.scene_id,
+  (newId, oldId) => {
+    if (!props.open || newId === oldId) return
+    if (!isEdit.value) {
+      const sc = curScene.value
+      if (sc && !langDirty.value) {
+        form.lang_instruction = sc.lang_template || ''
+      }
+      if (sc?.specs?.length && !form.spec) {
+        form.spec = String(sc.specs[0])
+      }
+      form.dataset_id = undefined
+    }
+    loadDatasetOptions(newId)
+  },
 )
 
-watch(
-  () => w.mode,
-  () => {
-    applyKit(kits.value[0]?.id ?? '')
-    if (!kits.value.length) w.devices = []
+function validate(): boolean {
+  clearErrors()
+  form.name = form.name.trim()
+  if (!form.name) err.name = '请填写任务名称'
+  if (!form.scene_id) err.scene = '请选择采集场景'
+  if (form.dsMode === 'existing') {
+    if (!form.dataset_id) err.dataset = '请选择目标数据集'
+  } else if (!form.dataset_name.trim()) {
+    err.dataset = '请输入新数据集名称'
   }
-)
+  return !err.name && !err.scene && !err.dataset
+}
 
-function toggleDevice(d: Device, s: DevSlot) {
-  if (!selectable(d)) return
-  if (w.devices.includes(d.id)) {
-    w.devices = w.devices.filter((x) => x !== d.id)
-    return
+function buildPayload(draft?: boolean): CollectTaskPayload {
+  const payload: CollectTaskPayload = {
+    name: form.name.trim(),
+    scene_id: form.scene_id!,
+    target_count:
+      typeof form.target_count === 'number' && Number.isFinite(form.target_count)
+        ? Math.max(1, Math.round(form.target_count))
+        : 50,
+    lang_instruction: form.lang_instruction.trim(),
+    note: form.note.trim(),
+    spec: form.spec.trim(),
   }
-  const cur = inSlot(s)
-  if (cur.length >= s.max) {
-    w.devices = w.devices.filter((x) => x !== (s.max === 1 ? cur[0].id : cur[cur.length - 1].id))
-  }
-  w.devices = [...w.devices, d.id]
-  err.devices = ''
-}
-
-function slotErr(s: DevSlot): string {
-  const n = inSlot(s).length
-  if (n < s.min) return `至少选择 ${s.min} 台`
-  if (s.key === 'arm' && n === 2 && new Set(inSlot(s).map((d) => d.station)).size > 1) {
-    return '双臂协同需选择同一工位的两台机械臂'
-  }
-  return ''
-}
-
-const uncal = computed(() => picked.value.filter((d) => !d.calib))
-const sizeGb = computed(() => picked.value.reduce((a, d) => a + sizeOf(d), 0))
-
-function validateStep1(): boolean {
-  w.name = w.name.trim()
-  err.name = w.name ? '' : '请填写任务名称'
-  err.dataset =
-    w.dsMode === 'new'
-      ? w.dsName.trim()
-        ? ''
-        : '请填写新数据集名称'
-      : w.datasetId
-        ? ''
-        : '请选择目标数据集'
-  return !err.name && !err.dataset
-}
-
-function validateStep2(): boolean {
-  err.devices = slots.value.map(slotErr).find(Boolean) ?? ''
-  return !err.devices
-}
-
-function nextStep() {
-  if (validateStep1()) step.value = 2
-}
-
-function create(status: 'ready' | 'draft') {
-  if (status === 'draft') {
-    w.name = w.name.trim() || '未命名任务'
+  if (form.dsMode === 'existing') {
+    payload.dataset_id = form.dataset_id
   } else {
-    if (!validateStep1()) {
-      step.value = 1
-      return
-    }
-    if (!validateStep2()) {
-      step.value = 2
-      return
-    }
+    payload.dataset_name = form.dataset_name.trim()
   }
-  let datasetId = w.datasetId
-  if (w.dsMode === 'new' && w.dsName.trim()) {
-    datasetId = ds.create(w.dsName.trim(), w.scen, session.info.user).id
+  if (form.operator_id != null) {
+    payload.operator_id = form.operator_id
   }
-  const t = tasks.create(
-    {
-      scen: w.scen,
-      mode: w.mode,
-      name: w.name,
-      note: w.note.trim(),
-      op: w.op,
-      devices: w.devices,
-      datasetId,
-      params: w.params,
-      lang: w.lang.trim(),
-    },
-    status
-  )
-  emit('close')
-  emit('done', t.id)
+  if (draft !== undefined) {
+    payload.draft = draft
+  }
+  return payload
+}
+
+async function submit(draft?: boolean) {
+  if (!validate() || submitting.value) return
+  submitting.value = true
+  try {
+    let saved: CollectTaskItem
+    if (isEdit.value && props.task) {
+      const { draft: _ignore, ...updatePayload } = buildPayload()
+      saved = await tasksApi.update(props.task.id, updatePayload)
+      toast('任务信息已更新')
+    } else {
+      saved = await tasksApi.create(buildPayload(Boolean(draft)))
+      toast(draft ? '草稿已保存' : '采集任务已创建')
+    }
+    emit('saved', saved)
+    emit('close')
+  } catch (e: any) {
+    toast(e?.message || (isEdit.value ? '更新任务失败' : '创建任务失败'), { type: 'crit' })
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
 <template>
   <a-modal
     :open="open"
-    title="新建采集任务"
-    :width="680"
+    :title="modalTitle"
+    :width="620"
     :footer="null"
     centered
     destroy-on-close
     @cancel="emit('close')"
   >
-    <div class="steps" style="margin:2px 0 18px">
-      <div
-        v-for="(label, idx) in STEP_LABELS"
-        :key="label"
-        class="step"
-        :class="idx + 1 < step ? 'done' : idx + 1 === step ? 'cur' : ''"
-      >
-        <span class="n">
-          <AppIcon v-if="idx + 1 < step" name="check" size="sm" />
-          <template v-else>{{ idx + 1 }}</template>
-        </span>
-        <span class="t">{{ label }}</span>
-        <span class="bar" />
-      </div>
-    </div>
-
-    <!-- 步骤 1：基础信息、场景模式与数据集 -->
-    <div v-if="step === 1" class="wz-body">
-      <a-form layout="vertical">
-        <div class="form-row-2">
-          <a-form-item label="采集场景" required>
-            <a-select
-              v-model:value="w.scen"
-              :options="sceneList.map((s) => ({ value: s.scene_key, label: `${s.name} (${s.code})` }))"
-            />
-          </a-form-item>
-
-          <a-form-item label="采集模式" required>
-            <a-select
-              v-model:value="w.mode"
-              :options="Object.entries(MODES).map(([k, m]) => ({ value: k, label: curScene?.default_mode === k ? `${m.name}（推荐）` : m.name }))"
-            />
-          </a-form-item>
-        </div>
-
-        <div class="form-row-2">
-          <a-form-item label="任务名称" required :validate-status="err.name ? 'error' : ''" :help="err.name || undefined">
-            <a-input v-model:value="w.name" :maxlength="40" placeholder="如：轮毂气密性检测 · 早班批次" />
-          </a-form-item>
-
-          <a-form-item label="指派操作员">
-            <a-select v-model:value="w.op" :options="OPS.map((o, i) => ({ value: i, label: `${o.n} (${o.c})` }))" />
-          </a-form-item>
-        </div>
-
-        <a-form-item required :validate-status="err.dataset ? 'error' : ''" :help="err.dataset || undefined">
-          <template #label>
-            <div class="wz-ds-label">
-              <span>目标数据集</span>
-              <a-radio-group v-model:value="w.dsMode" size="small" button-style="solid">
-                <a-radio-button value="pick" :disabled="!allScenDs.length">选择已有</a-radio-button>
-                <a-radio-button value="new">新建草稿</a-radio-button>
-              </a-radio-group>
-            </div>
-          </template>
-          <a-select
-            v-if="w.dsMode === 'pick'"
-            v-model:value="w.datasetId"
-            placeholder="请选择归属数据集"
-            :options="allScenDs.map((d) => ({ value: d.id, label: `${d.name} · ${d.ver} (${d.id})` }))"
+    <a-form layout="vertical" class="tw-form">
+      <div class="tw-row-2">
+        <a-form-item
+          label="任务名称"
+          required
+          :validate-status="err.name ? 'error' : ''"
+          :help="err.name || undefined"
+        >
+          <a-input
+            v-model:value="form.name"
+            :maxlength="80"
+            placeholder="如：轮毂第 1 批"
           />
-          <a-input v-else v-model:value="w.dsName" :maxlength="40" placeholder="输入新建数据集名称" />
         </a-form-item>
 
-        <a-form-item label="任务语义指令">
-          <a-input v-model:value="w.lang" :maxlength="80" placeholder="选填，用于训练样本的语言动作描述" />
+        <a-form-item
+          label="采集场景"
+          required
+          :validate-status="err.scene ? 'error' : ''"
+          :help="err.scene || undefined"
+        >
+          <a-select
+            v-model:value="form.scene_id"
+            placeholder="请选择场景"
+            show-search
+            option-filter-prop="label"
+            :options="sceneList.map((s) => ({ value: s.id, label: `${s.name} (${s.code})` }))"
+          />
+        </a-form-item>
+      </div>
+
+      <a-form-item
+        required
+        :validate-status="err.dataset ? 'error' : ''"
+        :help="err.dataset || undefined"
+      >
+        <template #label>
+          <div class="tw-ds-label">
+            <span>目标数据集</span>
+            <a-radio-group v-model:value="form.dsMode" size="small" button-style="solid">
+              <a-radio-button value="existing" :disabled="!datasetOpts.length">
+                已有数据集{{ datasetOpts.length ? ` (${datasetOpts.length})` : '' }}
+              </a-radio-button>
+              <a-radio-button value="new">新建数据集</a-radio-button>
+            </a-radio-group>
+          </div>
+        </template>
+        <a-select
+          v-if="form.dsMode === 'existing'"
+          v-model:value="form.dataset_id"
+          :loading="datasetLoading"
+          show-search
+          option-filter-prop="label"
+          placeholder="选择该场景下的已有数据集"
+          :options="datasetSelectOpts"
+        />
+        <a-input
+          v-else
+          v-model:value="form.dataset_name"
+          :maxlength="80"
+          allow-clear
+          placeholder="输入新数据集名称（不可与 UMI 等其他来源混用）"
+        />
+      </a-form-item>
+
+      <div class="tw-row-3">
+        <a-form-item label="工件规格 (spec)">
+          <a-auto-complete
+            v-model:value="form.spec"
+            :options="specOptions"
+            allow-clear
+            placeholder="如：19"
+          />
         </a-form-item>
 
-        <a-form-item label="备注说明" style="margin-bottom:0 !important">
-          <a-textarea v-model:value="w.note" :rows="2" :maxlength="100" placeholder="选填，如工件规格、工装复位注意事项等" />
+        <a-form-item label="目标条数">
+          <a-input-number
+            v-model:value="form.target_count"
+            :min="1"
+            :max="10000"
+            style="width:100%"
+            placeholder="50"
+          />
         </a-form-item>
-      </a-form>
-    </div>
 
-    <!-- 步骤 2：工位套装与传感器选择 -->
-    <div v-else class="wz-body">
-      <div v-if="kits.length" class="row wrap" style="gap:8px">
-        <span class="muted" style="font-size:12.5px">快捷工位套装：</span>
-        <a-button v-for="k in kits" :key="k.id" size="small" @click="applyKit(k.id)">
-          <AppIcon name="layers" size="sm" />{{ k.name }}
-        </a-button>
+        <a-form-item label="指派操作员">
+          <a-select
+            v-if="canPickOperator"
+            v-model:value="form.operator_id"
+            :loading="usersLoading"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            placeholder="默认当前用户"
+            :options="operatorSelectOpts"
+          />
+          <a-input
+            v-else
+            :value="session.info.user ? `${session.info.user}（当前用户）` : '当前登录用户'"
+            disabled
+          />
+        </a-form-item>
       </div>
 
-      <div v-for="s in slots" :key="s.key" class="wz-slot">
-        <div class="row between wz-slot-head">
-          <span><b>{{ s.label }}</b><span class="muted"> · {{ s.hint }}</span></span>
-          <span class="num" :class="slotErr(s) ? 'wz-bad' : 'muted'">
-            已选 {{ inSlot(s).length }} / {{ s.min === s.max ? s.max : `${s.min}–${s.max}` }}
-            <template v-if="slotErr(s)"> · {{ slotErr(s) }}</template>
-          </span>
-        </div>
-        <div class="wz-dev-grid">
-          <button
-            v-for="d in slotDevs(s)"
-            :key="d.id"
-            type="button"
-            class="wz-dev"
-            :class="{ on: w.devices.includes(d.id), off: !selectable(d) }"
-            :disabled="!selectable(d) && !w.devices.includes(d.id)"
-            @click="toggleDevice(d, s)"
-          >
-            <span class="wz-ck"><AppIcon v-if="w.devices.includes(d.id)" name="check" size="sm" /></span>
-            <span class="grow" style="min-width:0">
-              <b class="cell-ellipsis">{{ d.name }}</b>
-              <small class="muted cell-ellipsis">
-                {{ d.station }} · {{ d.id }}<template v-if="!d.calib"> · <span style="color:var(--warn)">未标定</span></template>
-              </small>
-            </span>
-            <StatusBadge v-if="occ(d)" kind="info" :text="`占用 ${occ(d)}`" />
-            <StatusBadge v-else :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
-          </button>
-          <div v-if="!slotDevs(s).length" class="muted" style="padding:8px;font-size:12.5px">暂无此类设备</div>
-        </div>
-      </div>
+      <a-form-item label="语言指令 (lang_instruction)">
+        <a-input
+          v-model:value="form.lang_instruction"
+          :maxlength="200"
+          placeholder="选填，用于训练样本语言描述"
+          @change="langDirty = true"
+        />
+      </a-form-item>
 
-      <span v-if="err.devices" class="wz-bad" style="font-size:12.5px">{{ err.devices }}</span>
+      <a-form-item label="备注" style="margin-bottom:0 !important">
+        <a-textarea
+          v-model:value="form.note"
+          :rows="2"
+          :maxlength="200"
+          placeholder="选填，记录批次注意事项、工装状态等"
+        />
+      </a-form-item>
+    </a-form>
 
-      <div v-if="uncal.length" class="callout warn">
-        <AppIcon name="alert" size="sm" />
-        <span>{{ uncal.map((d) => d.name).join('、') }} 尚未标定，正式采集前请先在「设备管理」完成标定。</span>
-      </div>
-
-      <div class="wz-summary">
-        <span><em class="muted">场景</em> <b>{{ curScene?.name || '—' }}</b></span>
-        <span><em class="muted">模式</em> <b>{{ MODES[w.mode]?.name || w.mode }}</b></span>
-        <span><em class="muted">绑定设备</em> <b class="num">{{ picked.length }} 台</b></span>
-        <span><em class="muted">预估单条</em> <b class="num">≈ {{ sizeGb.toFixed(2) }} GB</b></span>
-      </div>
-    </div>
-
-    <div class="wz-foot">
-      <span class="wz-step-txt">步骤 {{ step }} / 2</span>
-      <a-button type="text" @click="create('draft')">存为草稿</a-button>
-      <a-button v-if="step === 2" @click="step = 1">上一步</a-button>
-      <a-button v-if="step === 1" type="primary" @click="nextStep">下一步：选择设备</a-button>
-      <a-button v-else type="primary" @click="create('ready')">创建任务</a-button>
+    <div class="tw-foot">
+      <a-button @click="emit('close')">取消</a-button>
+      <template v-if="isEdit">
+        <a-button type="primary" :loading="submitting" @click="submit()">保存修改</a-button>
+      </template>
+      <template v-else>
+        <a-button :loading="submitting" @click="submit(true)">存为草稿</a-button>
+        <a-button type="primary" :loading="submitting" @click="submit(false)">创建任务</a-button>
+      </template>
     </div>
   </a-modal>
 </template>
 
 <style scoped>
-.wz-body {
+.tw-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 66vh;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 2px;
 }
-.wz-ds-label {
+.tw-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.tw-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.tw-ds-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   width: 100%;
 }
-.wz-slot {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--surface-2);
-}
-.wz-slot-head {
-  font-size: 12.5px;
-  margin-bottom: 8px;
-  gap: 10px;
-}
-.wz-bad {
-  color: var(--crit);
-}
-.wz-dev-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.wz-dev {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  cursor: pointer;
-  text-align: left;
-  color: inherit;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-.wz-dev.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.wz-dev.off:not(.on) {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.wz-ck {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  color: var(--accent-text);
-}
-.wz-dev.on .wz-ck {
-  border-color: var(--accent);
-}
-.wz-dev b {
-  display: block;
-  font-weight: 500;
-  font-size: 13px;
-}
-.wz-dev small {
-  display: block;
-  font-size: 11.5px;
-}
-.wz-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  font-size: 12.5px;
-}
-.wz-summary em {
-  font-style: normal;
-  margin-right: 4px;
-}
-.wz-foot {
+.tw-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -484,14 +438,11 @@ function create(status: 'ready' | 'draft') {
   padding: 14px 24px;
   border-top: 1px solid var(--line);
 }
-.wz-step-txt {
-  margin-right: auto;
-  color: var(--muted);
-  font-size: 12.5px;
-}
 @media (max-width: 640px) {
-  .wz-dev-grid {
+  .tw-row-2,
+  .tw-row-3 {
     grid-template-columns: 1fr;
+    gap: 0;
   }
 }
 </style>

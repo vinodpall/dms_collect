@@ -50,6 +50,11 @@ const activeFormatLabel = computed(() => {
   return formatName(label || '', activeFormat.value)
 })
 const exportEnabled = computed(() => exportStatus.value?.enabled !== false)
+const isMerged = computed(() => Boolean(exportStatus.value?.merged))
+const mergedExports = computed(() => exportStatus.value?.exports ?? [])
+const hasActiveMerged = computed(() =>
+  mergedExports.value.some((e) => e.state === 'queued' || e.state === 'running'),
+)
 const allItems = computed(() => exportStatus.value?.items || [])
 const exportableItems = computed(() => allItems.value.filter((it) => it.exportable))
 
@@ -62,6 +67,14 @@ const datasetOpts = computed(() =>
 
 const pageDesc = computed(() => {
   if (!exportStatus.value) return '查看可入集数据条目并按格式一键转换导出训练数据集'
+  if (isMerged.value) {
+    const parts = [
+      `${activeFormatLabel.value}（合并导出）：共 ${exportStatus.value.total} 条可入集，已生成 ${mergedExports.value.length} 份合并导出`,
+    ]
+    if (hasActiveMerged.value) parts.push('有合并任务正在执行')
+    if (exportStatus.value.output_root) parts.push(`输出目录：${exportStatus.value.output_root}`)
+    return parts.join(' · ')
+  }
   const parts = [
     `${activeFormatLabel.value}：共 ${exportStatus.value.total} 条可入集，已导出 ${exportStatus.value.exported} 条`,
   ]
@@ -110,11 +123,21 @@ const columns = computed(() => {
     { title: '完成时间', key: 'finished', width: 154 },
     { title: '状态说明', key: 'remark', ellipsis: true },
   ]
-  if (exportEnabled.value) {
+  if (exportEnabled.value && !isMerged.value) {
     cols.push({ title: '操作', key: 'action', width: 88, align: 'center' as const })
   }
   return cols
 })
+
+const mergedCols = [
+  { title: '任务编号', key: 'job_id', width: 92 },
+  { title: '状态 / 进度', key: 'state', width: 136, align: 'center' as const },
+  { title: '数据规模', key: 'scale', width: 220, ellipsis: true },
+  { title: '输出位置', key: 'output', ellipsis: true },
+  { title: '操作人', key: 'operator', width: 96, ellipsis: true },
+  { title: '创建 / 完成时间', key: 'time', width: 168 },
+  { title: '错误说明', key: 'error', ellipsis: true },
+]
 
 const rowSelection = computed(() => {
   if (!exportEnabled.value) return undefined
@@ -185,7 +208,8 @@ function stopPoll() {
 
 function syncPoll() {
   stopPoll()
-  if ((exportStatus.value?.active ?? 0) > 0 && activeId.value != null) {
+  const active = (exportStatus.value?.active ?? 0) > 0 || hasActiveMerged.value
+  if (active && activeId.value != null) {
     pollTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadExports(true)
@@ -254,6 +278,12 @@ async function runExport(episodeIds?: number[]) {
       syncPoll()
     }
 
+    if (res?.merged || isMerged.value) {
+      const countText = episodeIds?.length ? `已选 ${episodeIds.length} 条数据` : '全部可入集数据'
+      toast(`已提交「${activeFormatLabel.value}」合并导出任务（${countText}）`)
+      return
+    }
+
     const qCount = res?.queued?.length ?? 0
     const sCount = res?.skipped?.length ?? 0
     if (qCount > 0 && sCount > 0) {
@@ -283,7 +313,7 @@ watch([activeId, activeFormat], () => {
 })
 
 function onVisibilityChange() {
-  if (document.visibilityState === 'visible' && (exportStatus.value?.active ?? 0) > 0) {
+  if (document.visibilityState === 'visible' && ((exportStatus.value?.active ?? 0) > 0 || hasActiveMerged.value)) {
     loadExports(true)
   }
 }
@@ -301,26 +331,99 @@ onBeforeUnmount(() => {
 
 <template>
   <PageHead title="数据集管理" :desc="pageDesc">
-    <a-button
+    <a-tooltip
       v-if="exportEnabled && activeDataset && selectedRowKeys.length"
-      type="primary"
-      :loading="submitting"
-      @click="runExport(selectedRowKeys)"
+      :title="isMerged && hasActiveMerged ? '当前格式正在导出中，请等待完成' : undefined"
     >
-      导出所选 ({{ selectedRowKeys.length }})
-    </a-button>
-    <a-button
+      <a-button
+        type="primary"
+        :loading="submitting"
+        :disabled="isMerged && hasActiveMerged"
+        @click="runExport(selectedRowKeys)"
+      >
+        {{ isMerged ? `合并导出所选 (${selectedRowKeys.length})` : `导出所选 (${selectedRowKeys.length})` }}
+      </a-button>
+    </a-tooltip>
+    <a-tooltip
       v-else-if="exportEnabled && activeDataset && exportableItems.length"
-      type="primary"
-      :loading="submitting"
-      @click="runExport()"
+      :title="isMerged && hasActiveMerged ? '当前格式正在导出中，请等待完成' : undefined"
     >
-      导出全部待导 ({{ exportableItems.length }})
-    </a-button>
+      <a-button
+        type="primary"
+        :loading="submitting"
+        :disabled="isMerged && hasActiveMerged"
+        @click="runExport()"
+      >
+        {{ isMerged ? `合并导出全部可入集 (${exportableItems.length})` : `导出全部待导 (${exportableItems.length})` }}
+      </a-button>
+    </a-tooltip>
   </PageHead>
 
   <div v-if="exportStatus && !exportStatus.enabled" class="ds-disabled-tip">
     当前服务器未开启「{{ activeFormatLabel }}」格式导出，可切换其他已开启格式或仅查看已有记录。
+  </div>
+
+  <!-- 合并导出记录（teleop 数据集：merged = true） -->
+  <div v-if="isMerged" class="card" style="margin-bottom:14px">
+    <div class="card-head" style="padding:12px 16px 10px">
+      <div class="row" style="gap:8px;align-items:center">
+        <h2 style="font-size:14.5px">合并导出记录</h2>
+        <span class="tag info">合并为单份</span>
+        <span v-if="hasActiveMerged" class="tag">导出执行中</span>
+      </div>
+      <a-button size="small" type="text" :loading="listLoading" @click="loadExports(false)">
+        <AppIcon name="refresh" size="sm" />刷新
+      </a-button>
+    </div>
+    <a-table
+      size="small"
+      row-key="job_id"
+      :columns="mergedCols"
+      :data-source="mergedExports"
+      :pagination="{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: true }"
+    >
+      <template #bodyCell="{ column, record }">
+        <span v-if="column.key === 'job_id'" class="mono">#{{ record.job_id }}</span>
+        <template v-else-if="column.key === 'state'">
+          <div v-if="record.state === 'running'" class="ds-progress">
+            <div class="ds-progress-label">
+              <span>{{ record.state_label }}</span>
+              <span class="num">{{ record.progress || 0 }}%</span>
+            </div>
+            <div class="progress" aria-hidden="true">
+              <i :style="{ width: Math.min(100, Math.max(0, record.progress || 0)) + '%' }" />
+            </div>
+          </div>
+          <StatusBadge v-else :kind="stateKind(record.state)" :text="record.state_label" />
+        </template>
+        <span v-else-if="column.key === 'scale'" class="mono ds-stats">
+          {{ record.episode_count }} 条
+          <template v-if="record.segment_count != null"> / {{ record.segment_count }} 段</template>
+          <template v-if="record.total_frames != null"> / {{ record.total_frames }} 帧</template>
+          <template v-if="record.size_bytes"> · {{ fmtBytes(record.size_bytes) }}</template>
+        </span>
+        <template v-else-if="column.key === 'output'">
+          <a-tooltip v-if="record.output_path" :title="`点击复制：${record.output_path}`" placement="topLeft">
+            <span class="mono ds-out-path" @click="copyText(record.output_path, '输出路径')">{{ record.output_path }}</span>
+          </a-tooltip>
+          <span v-else class="muted">—</span>
+        </template>
+        <span v-else-if="column.key === 'operator'" class="cell-ellipsis">{{ record.operator_name || '—' }}</span>
+        <div v-else-if="column.key === 'time'" class="mono ds-time" style="line-height:1.35">
+          <div>{{ fmtTime(record.created_at) }}</div>
+          <div v-if="record.finished_at" class="muted">{{ fmtTime(record.finished_at) }}</div>
+        </div>
+        <template v-else-if="column.key === 'error'">
+          <a-tooltip v-if="record.error_msg" :title="record.error_msg" placement="topLeft">
+            <span class="ds-remark err">{{ record.error_msg }}</span>
+          </a-tooltip>
+          <span v-else class="muted">—</span>
+        </template>
+      </template>
+      <template #emptyText>
+        <EmptyState icon="db" title="暂无合并导出记录" desc="可勾选下方数据或直接点击右上角「合并导出全部可入集」" />
+      </template>
+    </a-table>
   </div>
 
   <div class="card">

@@ -41,8 +41,25 @@ export interface ExportItemOut {
   finished_at?: string | null
 }
 
+export interface MergedExportRecordOut {
+  job_id: number
+  state: ExportItemState
+  state_label: string
+  progress: number
+  episode_count: number
+  segment_count?: number | null
+  total_frames?: number | null
+  size_bytes?: number | null
+  output_path?: string | null
+  error_msg?: string | null
+  operator_name?: string | null
+  created_at?: string | null
+  finished_at?: string | null
+}
+
 export interface ExportStatusOut {
   enabled: boolean
+  merged?: boolean
   format?: ExportFormat
   format_label?: string
   formats?: ExportFormatOut[]
@@ -54,6 +71,7 @@ export interface ExportStatusOut {
   exported: number
   active: number
   items: ExportItemOut[]
+  exports?: MergedExportRecordOut[]
 }
 
 export interface ExportSkippedOut {

@@ -7,6 +7,7 @@ import {
   ApiError,
   DirectUploadError,
   importsApi,
+  subscribeTeleopRecorded,
   uploadFileDirect,
   type DatasetOption,
   type ImportJobDetail,
@@ -25,6 +26,7 @@ const props = defineProps<{
   open: boolean
   mode?: ImportMode
   jobId?: number | null
+  defaultKind?: 'umi' | 'teleop'
 }>()
 
 const emit = defineEmits<{
@@ -39,6 +41,8 @@ const session = useSession()
 const mayOperate = computed(() => session.can('tasks'))
 
 const mode = computed<ImportMode>(() => props.mode ?? 'umi_server')
+const localKind = ref<'umi' | 'teleop'>(props.defaultKind ?? 'umi')
+const isTeleopLocal = computed(() => mode.value === 'umi_server' && localKind.value === 'teleop')
 const drawerTitle = computed(() => {
   if (job.value) return `导入任务 #${job.value.id}`
   if (props.jobId) return `导入任务 #${props.jobId}`
@@ -85,6 +89,7 @@ const errorBanner = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let vioPollTimer: ReturnType<typeof setInterval> | null = null
 let uploadAbort: AbortController | null = null
+let wsUnsub: (() => void) | null = null
 
 const MAX_FILES = 2000
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024 // 5 GB
@@ -98,12 +103,15 @@ const sceneOpts = computed(() =>
 )
 
 const serverImportEnabled = computed(() => localRec.value?.enabled !== false)
-const vioEnabled = computed(() => Boolean(localRec.value?.vio_enabled))
+const vioEnabled = computed(() => !isTeleopLocal.value && Boolean(localRec.value?.vio_enabled))
 const vioBusyDirs = reactive<Record<string, boolean>>({})
+
+const canPickRecording = (record: LocalRecordingItem) =>
+  record.state === 'ready' && record.can_import !== false
 
 const visibleLocalRecordings = computed<LocalRecordingItem[]>(() => {
   const items = localRec.value?.items ?? []
-  if (localRecFilter.value === 'ready') return items.filter((i) => i.state === 'ready')
+  if (localRecFilter.value === 'ready') return items.filter(canPickRecording)
   return items
 })
 
@@ -176,8 +184,28 @@ function stopVioPolling() {
   }
 }
 
+function stopWs() {
+  if (wsUnsub) {
+    wsUnsub()
+    wsUnsub = null
+  }
+}
+
+function syncWsSubscription() {
+  if (props.open && !job.value && isTeleopLocal.value) {
+    if (!wsUnsub) {
+      wsUnsub = subscribeTeleopRecorded((ev) => {
+        toast(`收到新遥操作录制：${ev.dir}`)
+        fetchLocalRecordings(true)
+      })
+    }
+  } else {
+    stopWs()
+  }
+}
+
 function syncVioPolling() {
-  const hasSolving = (localRec.value?.items ?? []).some((i) => i.state === 'solving')
+  const hasSolving = !isTeleopLocal.value && (localRec.value?.items ?? []).some((i) => i.state === 'solving')
   if (props.open && !job.value && mode.value === 'umi_server' && hasSolving) {
     if (!vioPollTimer) {
       vioPollTimer = setInterval(() => {
@@ -195,6 +223,7 @@ function stopPolling() {
     pollTimer = null
   }
   stopVioPolling()
+  stopWs()
 }
 
 function startPolling(id: number) {
@@ -239,16 +268,27 @@ async function fetchDatasetOptions() {
 async function fetchLocalRecordings(silent = false) {
   if (!silent) localRecLoading.value = true
   try {
-    const res = await importsApi.getLocalRecordings()
+    const res = await importsApi.getLocalRecordings({ kind: localKind.value })
     localRec.value = res
-    const readySet = new Set(res.items.filter((i) => i.state === 'ready').map((i) => i.dir))
+    const readySet = new Set(res.items.filter(canPickRecording).map((i) => i.dir))
     selectedDirs.value = selectedDirs.value.filter((d) => readySet.has(d))
     syncVioPolling()
+    syncWsSubscription()
   } catch (err: any) {
     if (!silent) toast(err?.message || '获取服务器目录录制失败', { type: 'warn' })
   } finally {
     if (!silent) localRecLoading.value = false
   }
+}
+
+function switchLocalKind(nextKind: 'umi' | 'teleop') {
+  if (localKind.value === nextKind) return
+  localKind.value = nextKind
+  selectedDirs.value = []
+  errorBanner.value = ''
+  stopVioPolling()
+  syncWsSubscription()
+  fetchLocalRecordings()
 }
 
 async function runVio(dirs: string[], force = false) {
@@ -352,6 +392,7 @@ watch(
       return
     }
     resetCreateState()
+    localKind.value = props.defaultKind ?? 'umi'
     if (!sceneId.value || !dict.scenes.some((s) => s.id === sceneId.value)) {
       sceneId.value = dict.scenes[0]?.id
     }
@@ -572,7 +613,7 @@ async function submitCreate() {
   submitting.value = true
   try {
     const basePayload: any = {
-      kind: 'umi',
+      kind: mode.value === 'umi_server' ? localKind.value : 'umi',
       scene_id: sceneId.value,
     }
     if (datasetMode.value === 'existing') {
@@ -694,15 +735,20 @@ function openExistingJob(id: number) {
   loadJob(id)
 }
 
-const recCols = [
+const recCols = computed(() => [
   { title: '选择', key: 'pick', width: 48, align: 'center' as const },
-  { title: '录制目录', key: 'dir', width: 152, ellipsis: true },
-  { title: '状态', key: 'state', width: 86, align: 'center' as const },
-  { title: '设备 / 位姿', key: 'devices', width: 112, ellipsis: true },
+  { title: '录制目录', key: 'dir', width: 158, ellipsis: true },
+  { title: '状态', key: 'state', width: 88, align: 'center' as const },
+  {
+    title: isTeleopLocal.value ? '采集质检' : '设备 / 位姿',
+    key: 'devices',
+    width: 112,
+    ellipsis: true,
+  },
   { title: '时长', key: 'duration', width: 72, align: 'right' as const },
   { title: '体量 / 文件', key: 'size', width: 108 },
   { title: '说明 / 操作', key: 'info', ellipsis: true },
-]
+])
 
 const itemCols = [
   { title: '封面', key: 'thumb', width: 72, align: 'center' as const },
@@ -813,6 +859,15 @@ const itemCols = [
                 </b>
               </div>
               <div v-if="mode === 'umi_server'" class="row" style="gap:8px;flex-wrap:nowrap">
+                <a-radio-group
+                  :value="localKind"
+                  size="small"
+                  button-style="solid"
+                  @change="(e: any) => switchLocalKind(e.target.value)"
+                >
+                  <a-radio-button value="umi">UMI 手持</a-radio-button>
+                  <a-radio-button value="teleop">遥操作</a-radio-button>
+                </a-radio-group>
                 <a-button
                   size="small"
                   style="min-width:92px"
@@ -875,7 +930,7 @@ const itemCols = [
                   <template #bodyCell="{ column, record }">
                     <template v-if="column.key === 'pick'">
                       <a-checkbox
-                        :disabled="record.state !== 'ready'"
+                        :disabled="!canPickRecording(record)"
                         :checked="selectedDirs.includes(record.dir)"
                         @change="(e: any) => toggleRecordingDir(record.dir, e.target.checked)"
                       />
@@ -889,11 +944,21 @@ const itemCols = [
                     <template v-else-if="column.key === 'state'">
                       <StatusBadge
                         :kind="(REC_STATE_BADGE[record.state as LocalRecordingItem['state']] || ['muted', record.state])[0]"
-                        :text="record.state_label || REC_STATE_BADGE[record.state as LocalRecordingItem['state']]?.[1] || record.state"
+                        :text="record.state_label || (isTeleopLocal && record.state === 'copying' ? '录制中' : REC_STATE_BADGE[record.state as LocalRecordingItem['state']]?.[1] || record.state)"
                       />
                     </template>
                     <template v-else-if="column.key === 'devices'">
+                      <template v-if="isTeleopLocal">
+                        <a-tooltip v-if="record.quality" :title="record.quality.text || undefined">
+                          <StatusBadge
+                            :kind="record.quality.passed ? 'good' : 'crit'"
+                            :text="record.quality.passed ? '质检通过' : '质检未通过'"
+                          />
+                        </a-tooltip>
+                        <span v-else class="muted" style="font-size:12px">导入时质检</span>
+                      </template>
                       <span
+                        v-else
                         class="cell-ellipsis"
                         :title="record.devices?.map((d: any) => `${d.side === 'left' ? '左' : d.side === 'right' ? '右' : d.side}:${d.sn || d.dir}`).join(' / ')"
                       >
@@ -910,7 +975,7 @@ const itemCols = [
                       <span class="mono muted">{{ fmtBytes(record.size_bytes) }} / {{ record.file_count }}</span>
                     </template>
                     <template v-else-if="column.key === 'info'">
-                      <template v-if="record.state === 'solving'">
+                      <template v-if="record.state === 'solving' && !isTeleopLocal">
                         <div class="imp-vio-row">
                           <a-tooltip :title="record.vio?.progress_text || (record.vio?.state === 'queued' ? '排队中，等待算法节点接单' : '正在解算位姿')">
                             <span class="imp-vio-running">
@@ -939,7 +1004,21 @@ const itemCols = [
                         <a @click="jumpEpisode(record.episode_ids[0])">查看数据 #{{ record.episode_ids[0] }}</a>
                       </template>
                       <template v-else-if="record.state === 'copying'">
-                        <span class="muted">文件拷贝中，请稍后刷新</span>
+                        <span class="muted">{{ isTeleopLocal ? '录制中，结束后自动更新' : '文件拷贝中，请稍后刷新' }}</span>
+                      </template>
+                      <template v-else-if="isTeleopLocal && record.can_import === false">
+                        <span
+                          class="cell-ellipsis"
+                          style="color:var(--crit)"
+                          :title="record.quality?.text || record.messages?.join('；') || '质检未通过，不可导入'"
+                        >
+                          {{ record.quality?.text || record.messages?.join('；') || '质检未通过，不可导入' }}
+                        </span>
+                      </template>
+                      <template v-else-if="isTeleopLocal && record.state === 'ready'">
+                        <span class="muted" style="font-size:12px">
+                          {{ record.quality === null ? '可勾选导入（导入时自动质检）' : '可勾选导入' }}
+                        </span>
                       </template>
                       <template v-else-if="record.state === 'ready' && !record.has_trajectory">
                         <div class="imp-vio-row">
@@ -992,7 +1071,7 @@ const itemCols = [
                     </template>
                   </template>
                   <template #emptyText>
-                    <EmptyState icon="drive" title="服务器目录暂无录制" />
+                    <EmptyState icon="drive" :title="isTeleopLocal ? '暂无遥操作本地录制' : '服务器目录暂无录制'" />
                   </template>
                 </a-table>
               </template>
@@ -1002,7 +1081,7 @@ const itemCols = [
 
         <div class="imp-footer">
           <span v-if="canCreate && mode === 'umi_server'" class="muted" style="font-size:12px">
-            已就绪 · 勾选 {{ selectedDirs.length }} 条录制（校验含六路视频转码，无需浏览器上传）
+            已就绪 · 勾选 {{ selectedDirs.length }} 条{{ isTeleopLocal ? '遥操作' : '' }}录制{{ isTeleopLocal ? '（导入时自动执行采集质检）' : '（校验含六路视频转码，无需浏览器上传）' }}
           </span>
           <span v-else-if="canCreate" class="muted" style="font-size:12px">
             已就绪 · 上传完成后请前往「服务器目录导入」继续后续导入
@@ -1023,7 +1102,7 @@ const itemCols = [
         <div class="imp-job-meta">
           <div><span class="muted">文件数</span><b class="mono">{{ job.file_count }}</b></div>
           <div><span class="muted">总大小</span><b class="mono">{{ fmtBytes(job.size_bytes) }}</b></div>
-          <div><span class="muted">来源</span><b>{{ job.origin === 'server' ? '服务器目录' : '浏览器上传' }}</b></div>
+          <div><span class="muted">来源</span><b>{{ job.kind === 'teleop' ? '遥操作目录' : (job.origin === 'server' ? '服务器目录' : '浏览器上传') }}</b></div>
           <div><span class="muted">已入库条目</span><b class="mono">{{ job.episode_count }}</b></div>
         </div>
 

@@ -25,6 +25,8 @@ const KEY_ACTIONS = new Set([
   'export',
   'export_hdf5',
   'export_mcap',
+  'import_teleop',
+  'export_teleop',
 ])
 
 function fmtFullTime(iso?: string | null): string {

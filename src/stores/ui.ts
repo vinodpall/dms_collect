@@ -5,7 +5,7 @@ import { ref } from 'vue'
 export const useUi = defineStore('ui', () => {
   const paletteOpen = ref(false)
   const navOpen = ref(false)
-  const taskDrawerId = ref<string | null>(null)
+  const taskDrawerId = ref<number | null>(null)
   const wizardOpen = ref(false)
   const datasetDrawerId = ref<string | null>(null)
   const datasetViewerId = ref<string | null>(null)

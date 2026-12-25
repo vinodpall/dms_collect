@@ -9,7 +9,7 @@ import type { SignalGroup } from '@/api'
 
 use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
-const COLORS = ['#2ED3E6', '#45E3A8', '#FFC15C', '#FF7A7A', '#A78BFA', '#60A5FA']
+const COLORS = ['#2ED3E6', '#45E3A8', '#FFC15C', '#FF7A7A', '#A78BFA', '#60A5FA', '#F472B6', '#FB923C']
 
 const props = defineProps<{
   group: SignalGroup
@@ -27,10 +27,18 @@ const chartRef = ref<InstanceType<typeof VChart>>()
 const cursorX = ref<number | null>(null)
 
 const cursorIdx = computed(() => {
-  const n = props.t.length
+  const ts = props.t
+  const n = ts.length
   if (!n) return 0
-  const idx = Math.round((props.currentMs / 1000) * (props.rateHz || 50))
-  return Math.max(0, Math.min(n - 1, idx))
+  const target = props.currentMs
+  let lo = 0
+  let hi = n - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (ts[mid] <= target) lo = mid
+    else hi = mid - 1
+  }
+  return lo
 })
 
 const currentValues = computed(() => {

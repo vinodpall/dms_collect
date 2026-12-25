@@ -136,9 +136,15 @@ export interface DatasetOption {
   status: string
 }
 
-export type ImportKind = 'video' | 'umi'
+export type ImportKind = 'video' | 'umi' | 'teleop'
+export type LocalRecordingKind = 'umi' | 'teleop'
 export type ImportOrigin = 'upload' | 'server'
 export type ImportStatus = 'uploading' | 'validating' | 'validated' | 'confirmed' | 'failed' | 'canceled'
+
+export interface LocalRecordingQuality {
+  passed: boolean
+  text: string
+}
 
 export interface ImportFileEntry {
   name: string
@@ -154,7 +160,7 @@ export interface ImportUploadTarget {
 }
 
 export interface ImportCheckItem {
-  key: 'format' | 'video' | 'duration' | 'duplicate' | string
+  key: 'format' | 'video' | 'duration' | 'duplicate' | 'quality' | string
   label: string
   status: 'ok' | 'warn' | 'fail'
   detail: string
@@ -266,8 +272,11 @@ export interface LocalVioInfo {
 
 export interface LocalRecordingItem {
   dir: string
+  kind?: LocalRecordingKind
   state: LocalRecordingState
   state_label: string
+  can_import?: boolean
+  quality?: LocalRecordingQuality | null
   messages: string[]
   recorded_at: string | null
   duration_s: number | null
@@ -283,6 +292,7 @@ export interface LocalRecordingItem {
 
 export interface LocalRecordingsResult {
   enabled: boolean
+  kind?: LocalRecordingKind
   vio_enabled?: boolean
   stable_seconds: number
   total: number
@@ -396,8 +406,9 @@ export const importsApi = {
   abandon(id: number) {
     return api.post<ImportJobDetail>(`/collect/imports/${id}/abandon`)
   },
-  getLocalRecordings(state?: LocalRecordingState) {
-    return api.get<LocalRecordingsResult>('/collect/imports/local-recordings', state ? { state } : undefined)
+  getLocalRecordings(params?: LocalRecordingState | { kind?: LocalRecordingKind; state?: LocalRecordingState }) {
+    const query = typeof params === 'string' ? { state: params } : params
+    return api.get<LocalRecordingsResult>('/collect/imports/local-recordings', query)
   },
   runLocalVio(recordings: string[], force: boolean = false) {
     return api.post<LocalVioRequestResult>('/collect/imports/local-recordings/vio', { recordings, force })

@@ -33,8 +33,8 @@ const sampleEpisodes = ref<EpisodeListItem[]>([])
 const pendingImportCount = ref(0)
 const extOverview = ref<{ scene_counts?: Record<string, number> } | null>(null)
 
-function go(p: PageKey) {
-  if (session.allowed(p)) router.push({ name: p })
+function go(p: PageKey, query?: Record<string, string>) {
+  if (session.allowed(p)) router.push(query ? { name: p, query } : { name: p })
 }
 
 function fmtBytes(bytes: number | null | undefined): string {
@@ -143,6 +143,7 @@ interface TodoNotice {
   title: string
   desc: string
   route: PageKey
+  query?: Record<string, string>
   btnText: string
 }
 const actionNotices = computed<TodoNotice[]>(() => {
@@ -174,6 +175,7 @@ const actionNotices = computed<TodoNotice[]>(() => {
       title: `${pendingImportCount.value} 个导入任务已完成校验待确认`,
       desc: '确认入库后将自动创建批次进入流水线与标注池',
       route: 'tasks',
+      query: { tab: 'imports' },
       btnText: '去确认',
     })
   }
@@ -290,7 +292,7 @@ const batchCols = [
               <span class="tt" style="display:block">{{ item.title }}</span>
               <span class="ss">{{ item.desc }}</span>
             </span>
-            <a-button size="small" @click="go(item.route)">{{ item.btnText }}</a-button>
+            <a-button size="small" @click="go(item.route, item.query)">{{ item.btnText }}</a-button>
           </div>
         </div>
         <EmptyState

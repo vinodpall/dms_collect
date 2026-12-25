@@ -723,7 +723,9 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
                 <template #overlay>
                   <a-menu @click="({ key }: { key: string }) => doPresplit(key as 'seq' | 'force')">
                     <a-menu-item key="seq">按子任务标准顺序均分</a-menu-item>
-                    <a-menu-item key="force">按夹爪力觉突变点切分</a-menu-item>
+                    <a-menu-item key="force">
+                      {{ clip.source === 'vr' ? '算法自动切分（AI / 力觉）' : '按夹爪力觉突变点切分' }}
+                    </a-menu-item>
                   </a-menu>
                 </template>
               </a-dropdown>
@@ -755,16 +757,19 @@ function clearBatch() { router.replace({ name: 'annotate' }) }
               <tr v-for="s in sorted" :key="s.id" :class="{ sel: sel === s.id, flag: !!s.flag }" @click="sel = s.id">
                 <td><i class="dot" :style="{ background: colorOf(clip.scen, s.n) }" /></td>
                 <td>
-                  <a-select
-                    v-if="editable"
-                    v-model:value="s.n"
-                    size="small"
-                    style="width:100%"
-                    aria-label="子任务名称"
-                    :options="subOpts"
-                    @change="onSegLabelChange(s)"
-                  />
-                  <span v-else>{{ s.n }}</span>
+                  <div class="row" style="gap:6px;align-items:center">
+                    <a-select
+                      v-if="editable"
+                      v-model:value="s.n"
+                      size="small"
+                      style="flex:1;min-width:0"
+                      aria-label="子任务名称"
+                      :options="subOpts"
+                      @change="onSegLabelChange(s)"
+                    />
+                    <span v-else>{{ s.n }}</span>
+                    <span v-if="s.source === 'ai'" class="tag info" style="font-size:11px;flex:none">AI</span>
+                  </div>
                   <div v-if="s.flag" class="tag crit" style="font-size:11px;margin-top:4px;display:inline-block">审核意见：{{ s.flag }}</div>
                 </td>
                 <td>

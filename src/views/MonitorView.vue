@@ -1,10 +1,9 @@
 <script setup lang="ts">
 /**
- * 实时监控（MonitorView）—— 双态自适应架构：
- * 1. 非采集时段（待机巡检态）：基于真实工位（stationsApi）、设备台账（devicesApi）、产线辊道（conveyorApi）与最近入库流水（episodesApi），
- *    展示各采集工位在线/磁盘/心跳、传感器通道就绪与标定状态、异常硬件预警及最近录制校验结果。
- * 2. 采集进行时段（实况推流态）：预留 GET /api/v1/monitor/streams（或 WebSocket /ws/v1/monitor/stations/:id），
- *    当工位上报活跃采集流时，自动切换至多画面实时预览与时序同步遥测面板。
+ * 实时监控（MonitorView）
+ * - 遥操作实时状态（GET /api/v1/monitor/teleop）：无论是否录制均有数据，2s 高频轮询（页面可见且开启自动巡检时）
+ * - 实时采集推流（GET /api/v1/monitor/streams）：录制时含活跃推流，保留 station_id === null 的遥操作流
+ * - 工位、传感器台账、产线辊道与最近入库流水：10s 低频刷新
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -13,35 +12,19 @@ import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import EpisodeDrawer from '@/components/tasks/EpisodeDrawer.vue'
+import TeleopMonitorPanel from '@/components/tasks/TeleopMonitorPanel.vue'
 import {
-  api,
   conveyorApi,
   episodesApi,
+  teleopApi,
   type ConveyorStatusOut,
   type EpisodeListItem,
+  type MonitorStreamItem,
   type StationItem,
+  type TeleopMonitorOut,
 } from '@/api'
 import { cfgText, DV_ST, useDevices, type Device } from '@/stores/devices'
 import { useSession } from '@/stores/session'
-
-interface LiveStreamChannel {
-  id: string
-  name: string
-  kind: 'video' | 'sensor'
-  fps_or_hz: string
-  latency_ms?: number
-  drop_pct?: number
-  preview_url?: string
-}
-interface StationLiveStream {
-  station_id: number
-  task_code: string
-  scene_name: string
-  operator_name?: string
-  sync_offset_ms: number
-  started_at: string
-  channels: LiveStreamChannel[]
-}
 
 const router = useRouter()
 const session = useSession()
@@ -54,13 +37,33 @@ const layoutMode = ref<'grid22' | 'pip' | 'single'>('grid22')
 
 const conveyor = ref<ConveyorStatusOut | null>(null)
 const recentEpisodes = ref<EpisodeListItem[]>([])
-const liveStreams = ref<StationLiveStream[]>([])
+const liveStreams = ref<MonitorStreamItem[]>([])
+const teleopMonitor = ref<TeleopMonitorOut | null>(null)
 const activeEpisodeId = ref<number | null>(null)
 
-let pollTimer: ReturnType<typeof setInterval> | undefined
+let slowTimer: ReturnType<typeof setInterval> | undefined
+let fastTimer: ReturnType<typeof setInterval> | undefined
 
-async function refreshMonitor(silent = false) {
-  if (!silent) loading.value = true
+async function refreshLive() {
+  await Promise.allSettled([
+    teleopApi
+      .getMonitor()
+      .then((res) => {
+        if (res) teleopMonitor.value = res
+      })
+      .catch(() => {}),
+    teleopApi
+      .getStreams()
+      .then((res) => {
+        liveStreams.value = Array.isArray(res?.items) ? res.items : []
+      })
+      .catch(() => {
+        liveStreams.value = []
+      }),
+  ])
+}
+
+async function refreshStatic() {
   await Promise.allSettled([
     devicesStore.fetchAll(),
     conveyorApi
@@ -75,30 +78,32 @@ async function refreshMonitor(silent = false) {
         recentEpisodes.value = Array.isArray(res?.items) ? res.items : []
       })
       .catch(() => {}),
-    // 预留实时采集推流探针（后端未实现时保持空数组，即进入真实待机巡检态）
-    api
-      .get<{ items?: StationLiveStream[] }>('/monitor/streams')
-      .then((res) => {
-        liveStreams.value = Array.isArray(res?.items) ? res.items : []
-      })
-      .catch(() => {
-        liveStreams.value = []
-      }),
   ])
+}
+
+async function refreshMonitor(silent = false) {
+  if (!silent) loading.value = true
+  await Promise.allSettled([refreshLive(), refreshStatic()])
   if (!silent) loading.value = false
 }
 
 onMounted(() => {
   refreshMonitor()
-  pollTimer = setInterval(() => {
+  fastTimer = setInterval(() => {
     if (autoRefresh.value && document.visibilityState === 'visible') {
-      refreshMonitor(true)
+      refreshLive()
+    }
+  }, 2000)
+  slowTimer = setInterval(() => {
+    if (autoRefresh.value && document.visibilityState === 'visible') {
+      refreshStatic()
     }
   }, 10000)
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer)
+  if (fastTimer) clearInterval(fastTimer)
+  if (slowTimer) clearInterval(slowTimer)
 })
 
 const stations = computed<StationItem[]>(() => devicesStore.stations)
@@ -113,12 +118,16 @@ const stationOpts = computed(() => [
 const visibleStations = computed(() =>
   selectedStationId.value === 'all'
     ? stations.value
-    : stations.value.filter((s) => s.id === selectedStationId.value)
+    : stations.value.filter((s) => s.id === selectedStationId.value),
 )
 
-const activeStationStream = computed<StationLiveStream | null>(() => {
+const activeStationStream = computed<MonitorStreamItem | null>(() => {
   if (selectedStationId.value === 'all') return liveStreams.value[0] || null
-  return liveStreams.value.find((x) => x.station_id === selectedStationId.value) || null
+  return (
+    liveStreams.value.find((x) => x.station_id === selectedStationId.value) ||
+    liveStreams.value.find((x) => x.station_id === null || x.station_id === undefined) ||
+    null
+  )
 })
 
 function devicesOfStation(stationId: number): Device[] {
@@ -148,9 +157,38 @@ const conveyorSummary = computed(() => {
   return { text: '待机停止', sub: c.photo_stop_enabled ? `光电停车已开 (${c.sensor_delay_ms} ms)` : '控制器在线就绪', kind: 'info' as const }
 })
 
+const streamSummary = computed(() => {
+  const recording = Boolean(teleopMonitor.value?.recording)
+  const count = liveStreams.value.length
+  if (recording) {
+    return {
+      text: teleopMonitor.value?.capture_label || '录制中',
+      sub: count ? `${count} 路活跃推流 · 遥操作录制中` : '遥操作正在录制',
+      kind: 'good' as const,
+      live: true,
+    }
+  }
+  if (count > 0) {
+    return {
+      text: `${count} 路推流`,
+      sub: '实时接收多模态遥测流',
+      kind: 'good' as const,
+      live: true,
+    }
+  }
+  return {
+    text: teleopMonitor.value?.online ? '遥操作在线' : '待机巡检',
+    sub: teleopMonitor.value?.online
+      ? (teleopMonitor.value.session_label || '控制程序在线 · 未录制')
+      : '非采集时段 · 处于工位待机巡检态',
+    kind: teleopMonitor.value?.online ? ('info' as const) : ('' as const),
+    live: false,
+  }
+})
+
 /* 待排查硬件列表 */
 const attentionDevices = computed(() =>
-  devicesStore.list.filter((d) => d.st === 'fault' || d.st === 'offline' || (d.st === 'online' && !d.calib))
+  devicesStore.list.filter((d) => d.st === 'fault' || d.st === 'offline' || (d.st === 'online' && !d.calib)),
 )
 
 function fmtTime(iso: string | null | undefined): string {
@@ -181,6 +219,9 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
     <a-button @click="autoRefresh = !autoRefresh">
       <AppIcon :name="autoRefresh ? 'pause' : 'play'" size="sm" />
       <span>{{ autoRefresh ? '自动巡检中' : '已暂停巡检' }}</span>
+    </a-button>
+    <a-button :loading="loading" @click="refreshMonitor(false)">
+      <AppIcon name="refresh" size="sm" />刷新
     </a-button>
   </PageHead>
 
@@ -216,99 +257,118 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 
     <div class="card kpi" style="cursor:default">
       <span class="k">当前采集推流</span>
-      <span class="v num">{{ liveStreams.length }}<small>个活跃工位</small></span>
+      <span class="v">{{ streamSummary.text }}</span>
       <span class="d">
-        <span class="dot-s" :class="liveStreams.length ? 'good live' : ''" />
-        {{ liveStreams.length ? '实时接收多模态遥测流' : '非采集时段 · 处于工位待机巡检态' }}
+        <span class="dot-s" :class="[streamSummary.kind, { live: streamSummary.live }]" />
+        {{ streamSummary.sub }}
       </span>
     </div>
   </div>
 
-  <div class="grid g-main mon-main">
-    <!-- 态 A：有实时采集推流时展示多画面监控视窗 -->
-    <div v-if="activeStationStream" class="card mon-live">
-      <div class="card-head">
-        <div class="row" style="gap:10px">
-          <StatusBadge kind="info" text="实时采集中" />
-          <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
-        </div>
-        <div class="row" style="gap:10px">
-          <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
-          <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
-            <a-radio-button value="grid22">四宫格</a-radio-button>
-            <a-radio-button value="pip">主辅画中画</a-radio-button>
-            <a-radio-button value="single">单路特写</a-radio-button>
-          </a-radio-group>
-        </div>
+  <!-- 遥操作实时状态卡片（只读监控，始终展示） -->
+  <div class="card mon-teleop-card">
+    <div class="card-head" style="padding:14px 16px 10px">
+      <div class="row" style="gap:8px;align-items:center">
+        <h2>遥操作实时状态</h2>
+        <span v-if="teleopMonitor?.online && teleopMonitor.control_enabled" class="tag info">支持平台控制</span>
       </div>
-      <div class="card-body">
-        <div class="mon-live-grid" :class="`mode-${layoutMode}`">
-          <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
-            <div class="mon-live-head">
-              <span>{{ ch.name }}</span>
-              <span class="mono">{{ ch.fps_or_hz }}</span>
-            </div>
-            <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
-            <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
-          </div>
-        </div>
-      </div>
+      <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks' })">
+        前往采集任务 <AppIcon name="right" size="sm" />
+      </a-button>
     </div>
+    <div class="card-body" style="padding:0 16px 14px">
+      <TeleopMonitorPanel :monitor="teleopMonitor" :loading="loading && !teleopMonitor" />
+    </div>
+  </div>
 
-    <!-- 工位就绪矩阵与右侧巡检、抽检面板 -->
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2>工位就绪与通道巡检</h2>
+  <div class="grid g-main mon-main-grid">
+    <div class="mon-left-col">
+      <!-- 活跃推流多画面窗口（含 station_id === null 的遥操作流） -->
+      <div v-if="activeStationStream" class="card mon-live">
+        <div class="card-head">
+          <div class="row" style="gap:10px">
+            <StatusBadge kind="info" text="实时采集中" />
+            <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
+            <span v-if="activeStationStream.station_id == null" class="tag">遥操作流</span>
+          </div>
+          <div class="row" style="gap:10px">
+            <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
+            <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
+              <a-radio-button value="grid22">四宫格</a-radio-button>
+              <a-radio-button value="pip">主辅画中画</a-radio-button>
+              <a-radio-button value="single">单路特写</a-radio-button>
+            </a-radio-group>
+          </div>
         </div>
-        <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
-          管理工位与设备 <AppIcon name="right" size="sm" />
-        </a-button>
-      </div>
-
-      <div class="card-body">
-        <div v-if="visibleStations.length" class="st-grid">
-          <div v-for="s in visibleStations" :key="s.id" class="st-panel">
-            <div class="st-panel-head">
-              <div class="row" style="gap:8px;min-width:0">
-                <span class="dot-s" :class="s.is_online ? 'good' : ''" />
-                <b class="cell-ellipsis">{{ s.name }}</b>
-                <span class="tag mono">{{ s.code }}</span>
+        <div class="card-body">
+          <div class="mon-live-grid" :class="`mode-${layoutMode}`">
+            <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
+              <div class="mon-live-head">
+                <span>{{ ch.name }}</span>
+                <span class="mono">{{ ch.fps_or_hz }}</span>
               </div>
-              <StatusBadge :kind="stationReadiness(s).kind" :text="stationReadiness(s).text" />
-            </div>
-
-            <div class="st-meta-strip">
-              <span><em class="muted">主机地址</em> <b class="mono">{{ s.ip || '未上报' }}</b></span>
-              <span><em class="muted">客户端</em> <b class="mono">{{ s.client_ver || '—' }}</b></span>
-              <span><em class="muted">剩余磁盘</em> <b class="mono">{{ s.disk_free_gb != null ? `${s.disk_free_gb.toFixed(1)} GB` : '—' }}</b></span>
-              <span><em class="muted">最近心跳</em> <b class="mono">{{ fmtTime(s.last_seen_at) }}</b></span>
-            </div>
-
-            <div v-if="devicesOfStation(s.id).length" class="st-dev-list">
-              <div v-for="d in devicesOfStation(s.id)" :key="d.numericId" class="st-dev-row">
-                <div class="st-dev-main">
-                  <span class="st-dev-name">{{ d.name }}</span>
-                  <span class="tag">{{ d.type }}</span>
-                  <span class="mono muted" style="font-size:12px">{{ cfgText(d.type, d.cfg) }}</span>
-                </div>
-                <div class="row" style="gap:6px">
-                  <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
-                  <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
-                </div>
-              </div>
-            </div>
-            <div v-else class="st-empty-devs muted">
-              该工位暂未绑定传感器或机械臂，可在「设备管理」中分配设备
+              <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
+              <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
             </div>
           </div>
         </div>
+      </div>
 
-        <EmptyState
-          v-else
-          icon="cpu"
-          title="暂无已登记的采集工位"
-        />
+      <!-- 工位就绪矩阵 -->
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>工位就绪与通道巡检</h2>
+          </div>
+          <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
+            管理工位与设备 <AppIcon name="right" size="sm" />
+          </a-button>
+        </div>
+
+        <div class="card-body">
+          <div v-if="visibleStations.length" class="st-grid">
+            <div v-for="s in visibleStations" :key="s.id" class="st-panel">
+              <div class="st-panel-head">
+                <div class="row" style="gap:8px;min-width:0">
+                  <span class="dot-s" :class="s.is_online ? 'good' : ''" />
+                  <b class="cell-ellipsis">{{ s.name }}</b>
+                  <span class="tag mono">{{ s.code }}</span>
+                </div>
+                <StatusBadge :kind="stationReadiness(s).kind" :text="stationReadiness(s).text" />
+              </div>
+
+              <div class="st-meta-strip">
+                <span><em class="muted">主机地址</em> <b class="mono">{{ s.ip || '未上报' }}</b></span>
+                <span><em class="muted">客户端</em> <b class="mono">{{ s.client_ver || '—' }}</b></span>
+                <span><em class="muted">剩余磁盘</em> <b class="mono">{{ s.disk_free_gb != null ? `${s.disk_free_gb.toFixed(1)} GB` : '—' }}</b></span>
+                <span><em class="muted">最近心跳</em> <b class="mono">{{ fmtTime(s.last_seen_at) }}</b></span>
+              </div>
+
+              <div v-if="devicesOfStation(s.id).length" class="st-dev-list">
+                <div v-for="d in devicesOfStation(s.id)" :key="d.numericId" class="st-dev-row">
+                  <div class="st-dev-main">
+                    <span class="st-dev-name">{{ d.name }}</span>
+                    <span class="tag">{{ d.type }}</span>
+                    <span class="mono muted" style="font-size:12px">{{ cfgText(d.type, d.cfg) }}</span>
+                  </div>
+                  <div class="row" style="gap:6px">
+                    <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
+                    <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
+                  </div>
+                </div>
+              </div>
+              <div v-else class="st-empty-devs muted">
+                该工位暂未绑定传感器或机械臂，可在「设备管理」中分配设备
+              </div>
+            </div>
+          </div>
+
+          <EmptyState
+            v-else
+            icon="cpu"
+            title="暂无已登记的采集工位"
+          />
+        </div>
       </div>
     </div>
 
@@ -342,11 +402,11 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
         </div>
       </div>
 
-      <!-- 最近归档录制数据质量速览（非采集时直接回看刚采完的数据质量） -->
+      <!-- 最近归档录制数据质量速览 -->
       <div class="card">
         <div class="card-head">
           <div><h2>最近入库录制抽检</h2></div>
-          <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks' })">
+          <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks', query: { tab: 'hist' } })">
             全部记录 <AppIcon name="right" size="sm" />
           </a-button>
         </div>
@@ -379,26 +439,25 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   <EpisodeDrawer :episode-id="activeEpisodeId" @close="activeEpisodeId = null" />
 </template>
 
-<style>
-/* 只限定监控页，随主内容区高度变化，保留窄屏的自然纵向布局。 */
-@media (min-width: 1000px) and (min-height: 560px) {
-  .cl-content > .page:has(> .mon-main) {
-    height: 100%;
-    gap: clamp(12px, 1.8vh, 20px);
-  }
-}
-</style>
-
 <style scoped>
-/* 与数据看板的管线阶段数值保持一致，数字和文字状态共用同一行高。 */
 .mon-kpis .v {
   font-size: 22px;
   line-height: 1.2;
 }
+.mon-teleop-card {
+  margin-bottom: 0;
+}
+.mon-main-grid {
+  grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.mon-left-col,
 .mon-side {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
+  min-width: 0;
 }
 .st-grid {
   display: flex;
@@ -494,7 +553,7 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   background: var(--surface-2);
 }
 
-/* 实时推流视窗网格（接入 /monitor/streams 后自动激活） */
+/* 实时推流视窗网格 */
 .mon-live-grid {
   display: grid;
   gap: 12px;
@@ -538,83 +597,9 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   font-size: 12.5px;
 }
 
-@media (min-width: 1000px) and (min-height: 560px) {
-  .mon-kpis {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+@media (max-width: 1000px) {
+  .mon-main-grid {
+    grid-template-columns: 1fr;
   }
-  .mon-main {
-    flex: 1;
-    min-height: 0;
-    grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 16px;
-  }
-  .mon-main:has(.mon-live) {
-    grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr);
-  }
-  .mon-side {
-    grid-column: 2;
-    grid-row: 1 / -1;
-    min-height: 0;
-    gap: 16px;
-  }
-  .mon-main .card {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  .mon-main .card-head {
-    flex: none;
-    padding: 14px 16px 8px;
-  }
-  .mon-main .card-body {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 6px 16px 12px;
-    overflow-wrap: anywhere;
-  }
-  .mon-main :deep(.empty) {
-    min-height: 100%;
-    padding: 0;
-    align-content: center;
-  }
-  .mon-side .card { flex: 1; }
-  .mon-side:has(.mon-ep-item) .card:first-child:has(.empty) {
-    flex: 0 0 clamp(158px, 32%, 250px);
-  }
-  .mon-side :deep(.empty) { font-size: 13px; gap: 4px; }
-  .mon-side :deep(.empty .ico) { width: 36px; height: 36px; }
-  .mon-side .li { padding-block: 6px; }
-  /* 记录较少时沿用普通双行列表的间距，空间不足时只收紧行间留白。 */
-  .mon-episodes {
-    display: grid;
-    height: 100%;
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: minmax(max-content, 64px);
-    align-content: start;
-  }
-  .mon-side .li.mon-ep-item { padding-block: 2px; }
-  .mon-live .card-head, .mon-live .row { flex-wrap: wrap; }
-  .mon-live-grid { height: 100%; grid-auto-rows: minmax(96px, 1fr); }
-  .mon-live-tile { aspect-ratio: auto; min-height: 0; }
-}
-@media (min-width: 1000px) and (min-height: 560px) and ((max-height: 800px) or (max-width: 1280px)) {
-  .mon-kpis { gap: 12px; }
-  .mon-kpis .kpi { padding: 10px 12px; gap: 3px; }
-  .mon-main .card-head { padding: 10px 12px 4px; }
-  .mon-main .card-body { padding: 4px 12px 8px; }
-  .mon-side .li { padding-block: 4px; }
-  .mon-side:has(.mon-ep-item) .card:first-child:has(.empty) {
-    flex-basis: clamp(130px, 28%, 158px);
-  }
-  .mon-side :deep(.empty) {
-    grid-template-columns: auto auto;
-    justify-content: center;
-  }
-  .mon-side :deep(.empty .ico) { width: 28px; height: 28px; justify-self: end; }
-  .mon-side :deep(.empty b) { justify-self: start; }
-  .mon-side :deep(.empty > span) { grid-column: 1 / -1; }
 }
 </style>
