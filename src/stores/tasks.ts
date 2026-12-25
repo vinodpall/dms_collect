@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { lsGet, lsSet } from '@/utils'
 import {
   getToken,
   tasksApi,
@@ -10,6 +11,55 @@ import {
   type CollectTaskPayload,
   type TaskRecordingItem,
 } from '@/api'
+
+const TASK_ENV_STORAGE_KEY = 'dms_task_env_binding'
+
+export interface TaskEnvSnapshot {
+  mode: 'vr' | 'umi'
+  stationId?: number | null
+  stationName?: string
+  deviceIds: number[]
+  deviceLabels: string[]
+  checkedAt?: string | null
+}
+
+function readEnvMap(): Record<string, TaskEnvSnapshot> {
+  try {
+    const raw = lsGet(TASK_ENV_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, TaskEnvSnapshot>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeEnvMap(map: Record<string, TaskEnvSnapshot>) {
+  try {
+    lsSet(TASK_ENV_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function saveTaskEnvSnapshot(taskId: number, snap: TaskEnvSnapshot) {
+  const map = readEnvMap()
+  map[String(taskId)] = snap
+  writeEnvMap(map)
+}
+
+export function getTaskEnvSnapshot(taskId: number): TaskEnvSnapshot | null {
+  const map = readEnvMap()
+  return map[String(taskId)] ?? null
+}
+
+export function removeTaskEnvSnapshot(taskId: number) {
+  const map = readEnvMap()
+  if (String(taskId) in map) {
+    delete map[String(taskId)]
+    writeEnvMap(map)
+  }
+}
 
 export interface TaskActionMeta {
   label: string

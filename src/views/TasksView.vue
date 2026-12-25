@@ -232,9 +232,12 @@ async function runQuickAction(r: CollectTaskItem, action: CollectTaskAction) {
   }
 }
 
-function onTaskSaved(saved: CollectTaskItem) {
+function onTaskSaved(saved: CollectTaskItem, autoStarted: boolean) {
   refreshTaskArea()
-  if (!editingTask.value) {
+  fetchTeleopMonitor()
+  if (autoStarted) {
+    ui.taskDrawerId = saved.id
+  } else if (!editingTask.value) {
     toast(`任务「${saved.name}」已创建`, { action: '查看', onAction: () => (ui.taskDrawerId = saved.id) })
   }
   editingTask.value = null
@@ -844,6 +847,7 @@ const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || te
     :task="editingTask"
     @close="() => { ui.wizardOpen = false; editingTask = null }"
     @saved="onTaskSaved"
+    @open-task="(id) => (ui.taskDrawerId = id)"
   />
   <UnassignedRecordingsDrawer
     :open="unassignedOpen"

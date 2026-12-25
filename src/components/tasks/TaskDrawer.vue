@@ -16,7 +16,8 @@ import {
   type TeleopMonitorOut,
 } from '@/api'
 import { TASK_ST } from '@/constants'
-import { TASK_ACTION_META, taskCountSummary } from '@/stores/tasks'
+import { TASK_ACTION_META, taskCountSummary, getTaskEnvSnapshot, removeTaskEnvSnapshot } from '@/stores/tasks'
+import { useDevices, DV_ST } from '@/stores/devices'
 import { useSession } from '@/stores/session'
 import { confirmDlg } from '@/composables/confirm'
 import { toast } from '@/composables/toast'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
 }>()
 
 const session = useSession()
+const devicesStore = useDevices()
 const mayOperate = computed(() => session.can('tasks'))
 
 const open = computed(() => props.taskId !== null)
@@ -270,6 +272,30 @@ async function doTransition(action: CollectTaskAction) {
   }
 }
 
+const envSnapshot = computed(() => (detail.value ? getTaskEnvSnapshot(detail.value.id) : null))
+
+const envDeviceTags = computed(() => {
+  const snap = envSnapshot.value
+  if (!snap) return []
+  return snap.deviceIds.map((id, idx) => {
+    const live = devicesStore.list.find((d) => d.numericId === id)
+    if (live) {
+      return {
+        key: String(id),
+        label: `${live.name} (${live.id})`,
+        kind: DV_ST[live.st]?.[0] || '',
+        statusText: DV_ST[live.st]?.[1] || live.st,
+      }
+    }
+    return {
+      key: String(id),
+      label: snap.deviceLabels[idx] || `设备 #${id}`,
+      kind: '',
+      statusText: '',
+    }
+  })
+})
+
 async function doDelete() {
   if (!detail.value || !mayOperate.value || actionBusy.value) return
   const ok = await confirmDlg({
@@ -282,6 +308,7 @@ async function doDelete() {
   actionBusy.value = 'delete'
   try {
     await tasksApi.remove(detail.value.id)
+    removeTaskEnvSnapshot(detail.value.id)
     toast('草稿已删除')
     emit('changed')
     emit('close')
@@ -456,6 +483,21 @@ const recCols = [
 
           <dl class="kv">
             <dt>采集场景</dt><dd>{{ detail.scene_name || `#${detail.scene_id}` }}</dd>
+            <template v-if="envSnapshot">
+              <dt>采集方式</dt><dd>{{ envSnapshot.mode === 'vr' ? 'VR 遥操作' : 'UMI 手持' }}</dd>
+              <dt>采集工位</dt><dd>{{ envSnapshot.stationName || (envSnapshot.stationId != null ? `工位 #${envSnapshot.stationId}` : '—') }}</dd>
+              <dt>关联设备</dt>
+              <dd>
+                <div v-if="envDeviceTags.length" class="row wrap" style="gap:6px">
+                  <span v-for="t in envDeviceTags" :key="t.key" class="tag" style="gap:5px">
+                    <span v-if="t.kind" class="dot-s" :class="t.kind" :title="t.statusText" />
+                    {{ t.label }}
+                  </span>
+                </div>
+                <span v-else class="muted">未记录台账设备</span>
+              </dd>
+              <dt>采前自检</dt><dd class="mono">{{ envSnapshot.checkedAt || '—' }}</dd>
+            </template>
             <dt>工件规格</dt><dd>{{ detail.spec || '—' }}</dd>
             <dt>目标数据集</dt>
             <dd>
