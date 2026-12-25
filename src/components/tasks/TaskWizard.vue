@@ -1,27 +1,22 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import {
   ApiError,
-  conveyorApi,
   datasetsApi,
   tasksApi,
-  teleopApi,
   usersApi,
   type CollectTaskItem,
   type CollectTaskPayload,
-  type ConveyorStatusOut,
   type DatasetOptionOut,
   type SceneItem,
   type StationItem,
-  type TeleopMonitorOut,
   type UserItem,
 } from '@/api'
 import { useDict } from '@/stores/dict'
 import { useSession } from '@/stores/session'
-import { cfgText, DV_ST, useDevices, type Device } from '@/stores/devices'
+import { useDevices, type Device } from '@/stores/devices'
 import { saveTaskEnvSnapshot } from '@/stores/tasks'
 import { confirmDlg } from '@/composables/confirm'
 import { toast } from '@/composables/toast'
@@ -43,9 +38,9 @@ const devicesStore = useDevices()
 
 const isEdit = computed(() => Boolean(props.task?.id))
 const modalTitle = computed(() => (isEdit.value ? `编辑采集任务 #${props.task?.id}` : '新建采集任务'))
-const modalWidth = computed(() => (isEdit.value ? 620 : 740))
+const modalWidth = computed(() => (isEdit.value ? 580 : 660))
 
-const STEP_LABELS = ['采集方式与配置', '工位与设备选择', '环境自检与确认']
+const STEP_LABELS = ['基础配置', '选择设备', '环境自检']
 const step = ref<1 | 2 | 3>(1)
 
 const datasetOpts = ref<DatasetOptionOut[]>([])
@@ -59,7 +54,7 @@ const langDirty = ref(false)
 const canPickOperator = computed(() => session.allowed('users'))
 const sceneList = computed<SceneItem[]>(() => (dict.scenes || []).filter((s) => s.is_active))
 
-/* 步骤 1：方式与配置 */
+/* 步骤 1：采集方式与基础配置 */
 const collectMode = ref<'vr' | 'umi'>('vr')
 const form = reactive({
   name: '',
@@ -85,17 +80,17 @@ const selectedStationId = ref<number | null>(null)
 const selectedDeviceIds = ref<number[]>([])
 const devicesLoading = ref(false)
 
-/* 步骤 3：环境自检 */
-const checking = ref(false)
-const checkedAt = ref<string | null>(null)
-const teleopMonitor = ref<TeleopMonitorOut | null>(null)
-const conveyorStatus = ref<ConveyorStatusOut | null>(null)
+/* 步骤 3：人工确认 */
 const envConfirmed = ref(false)
 
 const curScene = computed(() =>
   sceneList.value.find((s) => s.id === form.scene_id) ||
   (dict.scenes || []).find((s) => s.id === form.scene_id) ||
   null,
+)
+
+const sceneSelectOpts = computed(() =>
+  sceneList.value.map((s) => ({ value: s.id, label: s.name })),
 )
 
 const specOptions = computed(() =>
@@ -115,13 +110,10 @@ const operatorSelectOpts = computed(() =>
 
 const stations = computed<StationItem[]>(() => devicesStore.stations)
 const stationSelectOpts = computed(() =>
-  stations.value.map((s) => {
-    const devCount = devicesStore.list.filter((d) => d.stationId === s.id).length
-    return {
-      value: s.id,
-      label: `${s.name} (${s.code}) · ${s.is_online ? '在线' : '离线'} · ${devCount} 台设备`,
-    }
-  }),
+  stations.value.map((s) => ({
+    value: s.id,
+    label: s.name || s.code,
+  })),
 )
 
 const selectedStation = computed<StationItem | null>(() =>
@@ -142,10 +134,6 @@ const selectedDevices = computed<Device[]>(() => {
   const idSet = new Set(selectedDeviceIds.value)
   return stationDevices.value.filter((d) => idSet.has(d.numericId))
 })
-
-const selectedRiskDevices = computed(() =>
-  selectedDevices.value.filter((d) => d.st !== 'online' || !d.calib || d.occupiedTaskId != null),
-)
 
 function selectAllStationDevices() {
   selectedDeviceIds.value = stationDevices.value.map((d) => d.numericId)
@@ -174,7 +162,8 @@ function pickDefaultStation() {
     selectedDeviceIds.value = devicesStore.list.map((d) => d.numericId)
     return
   }
-  const stillExists = selectedStationId.value != null && stations.value.some((s) => s.id === selectedStationId.value)
+  const stillExists =
+    selectedStationId.value != null && stations.value.some((s) => s.id === selectedStationId.value)
   if (!stillExists) {
     const preferred = stations.value.find((s) => s.is_online) ?? stations.value[0]
     applyStation(preferred.id)
@@ -199,28 +188,6 @@ async function ensureDevicesLoaded(force = false) {
   }
 }
 
-async function refreshDeviceLedger() {
-  const prevStation = selectedStationId.value
-  const prevSelected = new Set(selectedDeviceIds.value)
-  devicesLoading.value = true
-  try {
-    await devicesStore.fetchAll()
-    if (prevStation != null && stations.value.some((s) => s.id === prevStation)) {
-      selectedStationId.value = prevStation
-      const validIds = stationDevices.value.map((d) => d.numericId)
-      const kept = validIds.filter((id) => prevSelected.has(id))
-      selectedDeviceIds.value = kept.length ? kept : validIds
-    } else {
-      pickDefaultStation()
-    }
-    toast('设备台账已刷新')
-  } catch {
-    toast('刷新设备台账失败', { type: 'warn' })
-  } finally {
-    devicesLoading.value = false
-  }
-}
-
 async function loadDatasetOptions(sceneId?: number) {
   datasetLoading.value = true
   try {
@@ -230,7 +197,10 @@ async function loadDatasetOptions(sceneId?: number) {
       if (datasetOpts.value.length === 0) {
         form.dataset_id = undefined
         if (form.dsMode === 'existing') form.dsMode = 'new'
-      } else if (form.dsMode === 'existing' && !datasetOpts.value.some((d) => d.id === form.dataset_id)) {
+      } else if (
+        form.dsMode === 'existing' &&
+        !datasetOpts.value.some((d) => d.id === form.dataset_id)
+      ) {
         form.dataset_id = datasetOpts.value[0]?.id
       }
     } else if (
@@ -284,9 +254,6 @@ function initForm() {
   collectMode.value = 'vr'
   selectedStationId.value = null
   selectedDeviceIds.value = []
-  checkedAt.value = null
-  teleopMonitor.value = null
-  conveyorStatus.value = null
   envConfirmed.value = false
   submitMode.value = null
 
@@ -371,14 +338,13 @@ async function goStep2() {
   await ensureDevicesLoaded(false)
 }
 
-async function goStep3() {
+function goStep3() {
   if (stationDevices.value.length > 0 && selectedDeviceIds.value.length === 0) {
     toast('当前工位下有设备，请至少勾选 1 台设备后再继续', { type: 'warn' })
     return
   }
   step.value = 3
   envConfirmed.value = false
-  await runEnvCheck()
 }
 
 function nowTimeStr(): string {
@@ -386,153 +352,6 @@ function nowTimeStr(): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
-
-async function runEnvCheck() {
-  checking.value = true
-  try {
-    const [, monRes, cvRes] = await Promise.allSettled([
-      devicesStore.fetchAll(),
-      teleopApi.getMonitor(),
-      conveyorApi.getStatus(),
-    ])
-    if (monRes.status === 'fulfilled') teleopMonitor.value = monRes.value
-    if (cvRes.status === 'fulfilled') conveyorStatus.value = cvRes.value
-    checkedAt.value = nowTimeStr()
-  } finally {
-    checking.value = false
-  }
-}
-
-interface EnvCheckRow {
-  key: string
-  label: string
-  detail: string
-  level: 'ok' | 'warn' | 'crit'
-  statusText: string
-}
-
-const envCheckRows = computed<EnvCheckRow[]>(() => {
-  const rows: EnvCheckRow[] = []
-  const st = selectedStation.value
-  if (st) {
-    rows.push({
-      key: 'station-online',
-      label: `工位「${st.name}」在线状态`,
-      detail: st.ip ? `主机 ${st.ip}${st.client_ver ? ` · 客户端 ${st.client_ver}` : ''}` : '主机地址未上报',
-      level: st.is_online ? 'ok' : 'crit',
-      statusText: st.is_online ? '在线' : '离线',
-    })
-    const disk = st.disk_free_gb
-    rows.push({
-      key: 'station-disk',
-      label: '工位剩余磁盘空间',
-      detail: disk != null ? `剩余 ${disk.toFixed(1)} GB（建议 ≥ 50 GB）` : '暂未上报磁盘信息，请现场确认',
-      level: disk == null ? 'warn' : disk >= 50 ? 'ok' : 'warn',
-      statusText: disk == null ? '待确认' : disk >= 50 ? '充足' : '偏低',
-    })
-  } else {
-    rows.push({
-      key: 'station-none',
-      label: '采集工位',
-      detail: '未选择已登记工位，请确认现场工作站运行正常',
-      level: 'warn',
-      statusText: '待确认',
-    })
-  }
-
-  const mon = teleopMonitor.value
-  if (!mon) {
-    rows.push({
-      key: 'teleop-online',
-      label: '遥操作控制程序',
-      detail: '暂未获取到状态上报',
-      level: 'warn',
-      statusText: '待检测',
-    })
-  } else {
-    const ageTxt = mon.reported_age_s != null ? `最近上报 ${mon.reported_age_s.toFixed(1)}s 前` : ''
-    rows.push({
-      key: 'teleop-online',
-      label: '遥操作控制程序',
-      detail: mon.online
-        ? [mon.session_label || '在线就绪', mon.capture_label, ageTxt].filter(Boolean).join(' · ')
-        : '控制程序当前离线，创建开始后可在任务控制台一键启动控制程序与 VR/语音',
-      level: mon.online ? 'ok' : 'warn',
-      statusText: mon.online ? '在线' : '离线',
-    })
-    if (mon.error) {
-      rows.push({
-        key: 'teleop-error',
-        label: '控制程序异常信息',
-        detail: mon.error,
-        level: 'crit',
-        statusText: '异常',
-      })
-    }
-  }
-
-  if (conveyorStatus.value?.online && conveyorStatus.value.estop) {
-    rows.push({
-      key: 'conveyor-estop',
-      label: '产线辊道急停状态',
-      detail: '检测到急停已触发，请先现场物理复位',
-      level: 'crit',
-      statusText: '急停锁定',
-    })
-  }
-
-  return rows
-})
-
-const selectedDeviceChecks = computed<EnvCheckRow[]>(() =>
-  selectedDevices.value.map((d) => {
-    const issues: string[] = []
-    let level: 'ok' | 'warn' | 'crit' = 'ok'
-    if (d.st !== 'online') {
-      issues.push(`状态：${DV_ST[d.st][1]}`)
-      level = 'crit'
-    }
-    if (!d.calib) {
-      issues.push('未完成标定')
-      if (level === 'ok') level = 'warn'
-    }
-    if (d.occupiedTaskId != null) {
-      issues.push(`被 ${d.occupiedTaskCode || `任务#${d.occupiedTaskId}`} 占用`)
-      if (level === 'ok') level = 'warn'
-    }
-    return {
-      key: `dev-${d.numericId}`,
-      label: `${d.name} (${d.id})`,
-      detail: issues.length ? issues.join(' · ') : `${d.type} · ${cfgText(d.type, d.cfg)} · 已标定且空闲`,
-      level,
-      statusText: level === 'ok' ? '正常' : level === 'warn' ? '需注意' : '异常',
-    }
-  }),
-)
-
-const teleopDeviceChecks = computed(() => {
-  const devs = teleopMonitor.value?.online ? teleopMonitor.value.devices ?? [] : []
-  return devs.map((d) => {
-    const level: 'ok' | 'warn' | 'crit' = !d.connected || d.error ? 'crit' : (d.dropped_frames ?? 0) > 0 ? 'warn' : 'ok'
-    return {
-      key: d.key,
-      name: d.name,
-      type: d.type === 'arm' ? '机械臂' : d.type === 'hand' ? '灵巧手' : d.type === 'camera' ? '相机' : d.type,
-      connected: d.connected,
-      age_ms: d.age_ms,
-      dropped_frames: d.dropped_frames,
-      error: d.error,
-      level,
-    }
-  })
-})
-
-const attentionCount = computed(() => {
-  const envBad = envCheckRows.value.filter((r) => r.level !== 'ok').length
-  const devBad = selectedDeviceChecks.value.filter((r) => r.level !== 'ok').length
-  const liveBad = teleopDeviceChecks.value.filter((r) => r.level !== 'ok').length
-  return envBad + devBad + liveBad
-})
 
 function buildPayload(draft?: boolean): CollectTaskPayload {
   const payload: CollectTaskPayload = {
@@ -567,15 +386,16 @@ function persistSnapshot(taskId: number) {
     stationId: selectedStationId.value,
     stationName: selectedStation.value?.name || undefined,
     deviceIds: selectedDevices.value.map((d) => d.numericId),
-    deviceLabels: selectedDevices.value.map((d) => `${d.name} (${d.id})`),
-    checkedAt: checkedAt.value,
+    deviceLabels: selectedDevices.value.map((d) => d.name),
+    checkedAt: nowTimeStr(),
   })
 }
 
 function extractOccupant(data: any): { id?: number; label: string } {
   const src = data?.task && typeof data.task === 'object' ? data.task : data
   const idRaw = src?.id ?? src?.task_id
-  const id = typeof idRaw === 'number' ? idRaw : Number.isFinite(Number(idRaw)) ? Number(idRaw) : undefined
+  const id =
+    typeof idRaw === 'number' ? idRaw : Number.isFinite(Number(idRaw)) ? Number(idRaw) : undefined
   const code = src?.code ?? src?.task_code
   const name = src?.name ?? src?.task_name
   const parts = [code, name].filter(Boolean)
@@ -629,7 +449,7 @@ async function createTask(autoStart: boolean) {
     return
   }
   if (!envConfirmed.value) {
-    toast('请先勾选确认已完成环境与硬件检查', { type: 'warn' })
+    toast('请先确认已完成设备与环境检查', { type: 'warn' })
     return
   }
   if (submitting.value) return
@@ -675,20 +495,20 @@ async function createTask(autoStart: boolean) {
         })
         if (go) emit('openTask', occ.id)
       } else {
-        toast(`任务已创建为「待开始」，但当前被「${occ.label}」占用无法立即启动`, { type: 'warn' })
+        toast(`任务已创建为「待开始」，但当前被「${occ.label}」占用无法立即启动`, {
+          type: 'warn',
+        })
       }
     } else {
-      toast(`任务已创建（待开始），自动启动失败：${e?.message || '请稍后在任务详情中启动'}`, { type: 'warn' })
+      toast(
+        `任务已创建（待开始），自动启动失败：${e?.message || '请稍后在任务详情中启动'}`,
+        { type: 'warn' },
+      )
     }
   } finally {
     submitting.value = false
     submitMode.value = null
   }
-}
-
-function fmtTime(iso?: string | null): string {
-  if (!iso) return '—'
-  return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 16)
 }
 </script>
 
@@ -720,7 +540,7 @@ function fmtTime(iso?: string | null): string {
     </div>
 
     <!-- 步骤 1（以及编辑模式）：采集方式与基础配置 -->
-    <div v-if="isEdit || step === 1" class="tw-scroll-body">
+    <div v-if="isEdit || step === 1" class="tw-body">
       <div v-if="!isEdit" class="tw-mode-block">
         <div class="tw-field-lbl">采集方式 <span class="tw-req">*</span></div>
         <div class="tw-mode-grid">
@@ -730,11 +550,8 @@ function fmtTime(iso?: string | null): string {
             :class="{ active: collectMode === 'vr' }"
             @click="collectMode = 'vr'"
           >
-            <div class="row between" style="width:100%">
-              <span class="tw-mode-title">VR 遥操作</span>
-              <StatusBadge kind="info" text="已支持" />
-            </div>
-            <p class="muted">VR 头显 + 遥操作机械臂/灵巧手 + 头部相机，对接实时采集任务</p>
+            <span class="tw-radio" />
+            <span class="tw-mode-title">VR 遥操作</span>
           </button>
 
           <button
@@ -742,12 +559,10 @@ function fmtTime(iso?: string | null): string {
             class="tw-mode-card is-disabled"
             disabled
             aria-disabled="true"
+            title="暂不支持"
           >
-            <div class="row between" style="width:100%">
-              <span class="tw-mode-title">UMI 手持</span>
-              <span class="tag">暂不可选</span>
-            </div>
-            <p class="muted">当前阶段暂不支持新建 UMI 采集任务，请使用服务器目录导入或本地目录上传</p>
+            <span class="tw-radio" />
+            <span class="tw-mode-title">UMI 手持</span>
           </button>
         </div>
       </div>
@@ -760,11 +575,7 @@ function fmtTime(iso?: string | null): string {
             :validate-status="err.name ? 'error' : ''"
             :help="err.name || undefined"
           >
-            <a-input
-              v-model:value="form.name"
-              :maxlength="80"
-              placeholder="如：轮毂第 1 批"
-            />
+            <a-input v-model:value="form.name" :maxlength="80" placeholder="请输入任务名称" />
           </a-form-item>
 
           <a-form-item
@@ -778,7 +589,7 @@ function fmtTime(iso?: string | null): string {
               placeholder="请选择场景"
               show-search
               option-filter-prop="label"
-              :options="sceneList.map((s) => ({ value: s.id, label: `${s.name} (${s.code})` }))"
+              :options="sceneSelectOpts"
             />
           </a-form-item>
         </div>
@@ -793,9 +604,9 @@ function fmtTime(iso?: string | null): string {
               <span>目标数据集</span>
               <a-radio-group v-model:value="form.dsMode" size="small" button-style="solid">
                 <a-radio-button value="existing" :disabled="!datasetOpts.length">
-                  已有数据集{{ datasetOpts.length ? ` (${datasetOpts.length})` : '' }}
+                  已有
                 </a-radio-button>
-                <a-radio-button value="new">新建数据集</a-radio-button>
+                <a-radio-button value="new">新建</a-radio-button>
               </a-radio-group>
             </div>
           </template>
@@ -805,7 +616,7 @@ function fmtTime(iso?: string | null): string {
             :loading="datasetLoading"
             show-search
             option-filter-prop="label"
-            placeholder="选择该场景下的已有数据集"
+            placeholder="请选择数据集"
             :options="datasetSelectOpts"
           />
           <a-input
@@ -813,17 +624,17 @@ function fmtTime(iso?: string | null): string {
             v-model:value="form.dataset_name"
             :maxlength="80"
             allow-clear
-            placeholder="输入新数据集名称（不可与 UMI 等其他来源混用）"
+            placeholder="请输入新数据集名称"
           />
         </a-form-item>
 
         <div class="tw-row-3">
-          <a-form-item label="工件规格 (spec)">
+          <a-form-item label="工件规格">
             <a-auto-complete
               v-model:value="form.spec"
               :options="specOptions"
               allow-clear
-              placeholder="如：19"
+              placeholder="选填"
             />
           </a-form-item>
 
@@ -832,7 +643,7 @@ function fmtTime(iso?: string | null): string {
               v-model:value="form.target_count"
               :min="1"
               :max="10000"
-              style="width:100%"
+              style="width: 100%"
               placeholder="50"
             />
           </a-form-item>
@@ -848,71 +659,54 @@ function fmtTime(iso?: string | null): string {
               placeholder="默认当前用户"
               :options="operatorSelectOpts"
             />
-            <a-input
-              v-else
-              :value="session.info.user ? `${session.info.user}（当前用户）` : '当前登录用户'"
-              disabled
-            />
+            <a-input v-else :value="session.info.user || '当前用户'" disabled />
           </a-form-item>
         </div>
 
-        <a-form-item label="语言指令 (lang_instruction)">
+        <a-form-item label="语言指令">
           <a-input
             v-model:value="form.lang_instruction"
             :maxlength="200"
-            placeholder="选填，用于训练样本语言描述"
+            placeholder="选填"
             @change="langDirty = true"
           />
         </a-form-item>
 
-        <a-form-item label="备注" style="margin-bottom:0 !important">
-          <a-textarea
-            v-model:value="form.note"
-            :rows="2"
-            :maxlength="200"
-            placeholder="选填，记录批次注意事项、工装状态等"
-          />
+        <a-form-item label="备注" style="margin-bottom: 0">
+          <a-textarea v-model:value="form.note" :rows="2" :maxlength="200" placeholder="选填" />
         </a-form-item>
       </a-form>
     </div>
 
     <!-- 步骤 2：工位与设备选择 -->
-    <div v-else-if="step === 2" class="tw-scroll-body">
+    <div v-else-if="step === 2" class="tw-body">
       <div class="tw-station-bar">
-        <div class="row wrap" style="gap:8px;flex:1;min-width:0">
-          <span class="muted" style="font-size:12.5px;white-space:nowrap">采集工位</span>
-          <a-select
-            v-if="stations.length"
-            :value="selectedStationId"
-            style="min-width:260px;flex:1;max-width:400px"
-            placeholder="选择采集工位"
-            :options="stationSelectOpts"
-            @change="(val: any) => applyStation(Number(val))"
-          />
-          <span v-else class="muted" style="font-size:12.5px">暂未登记工位，以下展示全部设备台账</span>
-        </div>
-        <a-button size="small" :loading="devicesLoading" @click="refreshDeviceLedger">
-          <AppIcon name="refresh" size="sm" />刷新设备台账
-        </a-button>
-      </div>
-
-      <div v-if="selectedStation" class="tw-meta-strip">
-        <span><em class="muted">状态</em> <StatusBadge :kind="selectedStation.is_online ? 'good' : 'crit'" :text="selectedStation.is_online ? '在线' : '离线'" /></span>
-        <span><em class="muted">主机地址</em> <b class="mono">{{ selectedStation.ip || '未上报' }}</b></span>
-        <span><em class="muted">客户端</em> <b class="mono">{{ selectedStation.client_ver || '—' }}</b></span>
-        <span><em class="muted">剩余磁盘</em> <b class="mono">{{ selectedStation.disk_free_gb != null ? `${selectedStation.disk_free_gb.toFixed(1)} GB` : '—' }}</b></span>
-        <span><em class="muted">最近心跳</em> <b class="mono">{{ fmtTime(selectedStation.last_seen_at) }}</b></span>
+        <span class="tw-field-lbl" style="white-space: nowrap">采集工位</span>
+        <a-select
+          v-if="stations.length"
+          :value="selectedStationId"
+          style="flex: 1; max-width: 340px"
+          placeholder="请选择采集工位"
+          :options="stationSelectOpts"
+          @change="(val: any) => applyStation(Number(val))"
+        />
+        <span v-else class="muted" style="font-size: 13px">暂未登记工位</span>
       </div>
 
       <a-spin :spinning="devicesLoading">
         <template v-if="stationDevices.length">
-          <div class="row between" style="margin-bottom:8px">
-            <span style="font-size:13px;font-weight:500">
-              本工位设备（默认全部选中，可取消勾选）
-            </span>
-            <div class="row" style="gap:4px">
-              <a-button size="small" type="link" style="padding:0 4px" @click="selectAllStationDevices">全选本工位</a-button>
-              <a-button size="small" type="link" style="padding:0 4px" @click="clearStationDevices">清空选择</a-button>
+          <div class="tw-dev-head">
+            <div class="row" style="gap: 8px; align-items: baseline">
+              <span class="tw-field-lbl">采集设备</span>
+              <span class="tw-count num">{{ selectedDevices.length }} / {{ stationDevices.length }}</span>
+            </div>
+            <div class="row" style="gap: 2px">
+              <a-button size="small" type="link" style="padding: 0 6px" @click="selectAllStationDevices">
+                全选
+              </a-button>
+              <a-button size="small" type="link" style="padding: 0 6px" @click="clearStationDevices">
+                清空
+              </a-button>
             </div>
           </div>
 
@@ -929,138 +723,62 @@ function fmtTime(iso?: string | null): string {
                 <AppIcon v-if="selectedDeviceIds.includes(d.numericId)" name="check" size="sm" />
               </span>
               <span class="tw-dev-info">
-                <b class="cell-ellipsis" :title="d.name">{{ d.name }}</b>
-                <small class="muted cell-ellipsis">
-                  <span class="mono">{{ d.id }}</span> · {{ d.type }} · {{ cfgText(d.type, d.cfg) }}
-                </small>
-                <span class="row wrap" style="gap:4px;margin-top:4px">
-                  <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
-                  <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
-                  <StatusBadge v-if="d.occupiedTaskId != null" kind="warn" :text="`占用 ${d.occupiedTaskCode || `#${d.occupiedTaskId}`}`" plain />
-                </span>
+                <span class="tw-dev-name cell-ellipsis" :title="d.name">{{ d.name }}</span>
+                <span class="tw-dev-type cell-ellipsis">{{ d.type }}</span>
               </span>
             </button>
           </div>
         </template>
-        <EmptyState
-          v-else
-          icon="cpu"
-          :title="selectedStation ? '该工位下暂无已绑定设备' : '设备管理中暂无已登记设备'"
-          desc="可前往「设备管理」维护工位与设备台账，或直接进入下一步进行实时环境自检"
-        />
+        <EmptyState v-else icon="cpu" title="当前工位暂无设备" />
       </a-spin>
-
-      <div v-if="selectedRiskDevices.length" class="callout warn">
-        <AppIcon name="alert" size="sm" />
-        <span>
-          已选设备中有 {{ selectedRiskDevices.length }} 台存在离线、故障、维护中、未标定或被占用情况，建议在下一步环境自检中重点确认。
-        </span>
-      </div>
-
-      <div class="tw-summary">
-        <span><em class="muted">采集方式</em> <b>VR 遥操作</b></span>
-        <span><em class="muted">采集工位</em> <b>{{ selectedStation?.name || '未指定工位' }}</b></span>
-        <span><em class="muted">已选设备</em> <b class="num">{{ selectedDevices.length }} / {{ stationDevices.length }} 台</b></span>
-      </div>
     </div>
 
-    <!-- 步骤 3：环境自检与硬件检查 -->
-    <div v-else class="tw-scroll-body">
-      <div class="row between" style="gap:10px;flex-wrap:wrap">
-        <div class="row" style="gap:8px;align-items:center">
-          <b style="font-size:14px">环境与硬件自检</b>
-          <span v-if="checkedAt" class="muted mono" style="font-size:12px">检测时间 {{ checkedAt }}</span>
+    <!-- 步骤 3：环境自检 -->
+    <div v-else class="tw-body">
+      <div class="tw-check-list">
+        <div class="tw-check-card">
+          <div class="tw-check-icon">
+            <AppIcon name="cpu" />
+          </div>
+          <div class="tw-check-content">
+            <div class="tw-check-title">设备检查</div>
+            <p class="tw-check-desc">
+              <template v-if="selectedDevices.length > 0">
+                请检查已选的 {{ selectedDevices.length }} 台设备，确保连接稳固、供电正常且状态就绪。
+              </template>
+              <template v-else>
+                请检查现场采集设备，确保连接稳固、供电正常且状态就绪。
+              </template>
+            </p>
+            <div v-if="selectedDevices.length > 0" class="tw-dev-tags">
+              <span v-for="d in selectedDevices" :key="d.numericId" class="tw-dev-tag">
+                {{ d.name }}
+              </span>
+            </div>
+          </div>
         </div>
-        <a-button size="small" :loading="checking" @click="runEnvCheck">
-          <AppIcon v-if="!checking" name="refresh" size="sm" />重新自检
-        </a-button>
+
+        <div class="tw-check-card">
+          <div class="tw-check-icon">
+            <AppIcon name="shield" />
+          </div>
+          <div class="tw-check-content">
+            <div class="tw-check-title">环境检查</div>
+            <p class="tw-check-desc">
+              请检查工位及作业区域，确保无异物阻碍，工件与工装无明显损坏且已复位到位。
+            </p>
+            <p v-if="curScene?.reset_desc" class="tw-check-reset">
+              复位要求：{{ curScene.reset_desc }}
+            </p>
+          </div>
+        </div>
       </div>
 
-      <a-alert
-        v-if="attentionCount > 0"
-        type="warning"
-        show-icon
-        :message="`当前发现 ${attentionCount} 项需关注或异常，建议现场排查后点击「重新自检」`"
-      />
-      <a-alert
-        v-else-if="checkedAt"
-        type="success"
-        show-icon
-        message="当前所检环境与硬件状态均正常"
-      />
-
-      <a-spin :spinning="checking">
-        <div class="tw-chk-sections">
-          <!-- 1. 环境与控制程序检查 -->
-          <div class="tw-chk-box">
-            <div class="tw-chk-title">1. 环境与控制程序检查</div>
-            <div class="tw-chk-list">
-              <div v-for="r in envCheckRows" :key="r.key" class="tw-chk-row" :class="r.level">
-                <AppIcon :name="r.level === 'ok' ? 'check' : 'alert'" size="sm" />
-                <span class="grow">
-                  <b>{{ r.label }}</b>
-                  <span class="muted" style="margin-left:6px;font-size:12px">{{ r.detail }}</span>
-                </span>
-                <StatusBadge :kind="r.level === 'ok' ? 'good' : r.level === 'warn' ? 'warn' : 'crit'" :text="r.statusText" />
-              </div>
-            </div>
-          </div>
-
-          <!-- 2. 已选台账设备硬件检查 -->
-          <div class="tw-chk-box">
-            <div class="tw-chk-title">2. 已选台账设备检查（{{ selectedDeviceChecks.length }} 台）</div>
-            <div v-if="selectedDeviceChecks.length" class="tw-chk-list">
-              <div v-for="r in selectedDeviceChecks" :key="r.key" class="tw-chk-row" :class="r.level">
-                <AppIcon :name="r.level === 'ok' ? 'check' : 'alert'" size="sm" />
-                <span class="grow">
-                  <b>{{ r.label }}</b>
-                  <span class="muted" style="margin-left:6px;font-size:12px">{{ r.detail }}</span>
-                </span>
-                <StatusBadge :kind="r.level === 'ok' ? 'good' : r.level === 'warn' ? 'warn' : 'crit'" :text="r.statusText" />
-              </div>
-            </div>
-            <div v-else class="muted" style="font-size:12.5px">未选择台账设备，请在现场确认硬件连接正常</div>
-          </div>
-
-          <!-- 3. 遥操作实时硬件检查 -->
-          <div class="tw-chk-box">
-            <div class="tw-chk-title">3. 遥操作实时硬件检查</div>
-            <div v-if="teleopDeviceChecks.length" class="tw-chk-list">
-              <div v-for="d in teleopDeviceChecks" :key="d.key" class="tw-chk-row" :class="d.level">
-                <AppIcon :name="d.level === 'ok' ? 'check' : 'alert'" size="sm" />
-                <span class="grow">
-                  <b>{{ d.name }}</b>
-                  <span class="tag" style="margin-left:6px">{{ d.type }}</span>
-                  <span class="muted mono" style="margin-left:6px;font-size:12px">
-                    <template v-if="d.age_ms != null">延迟 {{ Math.round(d.age_ms) }} ms</template>
-                    <template v-if="d.dropped_frames != null"> · 丢帧 {{ d.dropped_frames }}</template>
-                    <template v-if="d.error"> · {{ d.error }}</template>
-                  </span>
-                </span>
-                <StatusBadge :kind="d.connected ? 'good' : 'crit'" :text="d.connected ? '已连接' : '断开'" />
-              </div>
-            </div>
-            <div v-else class="muted" style="font-size:12.5px">
-              {{ teleopMonitor?.online ? '控制程序暂未上报具体子设备清单' : '控制程序当前离线，无法读取子设备实时状态；创建开始后可在任务控制台一键启动控制程序与 VR/语音。' }}
-            </div>
-          </div>
-
-          <!-- 4. 现场复位指引与人工确认 -->
-          <div v-if="curScene?.reset_desc" class="callout info">
-            <AppIcon name="info" size="sm" />
-            <span><b>现场环境复位指引：</b>{{ curScene.reset_desc }}</span>
-          </div>
-
-          <div class="tw-confirm-box">
-            <a-checkbox v-model:checked="envConfirmed">
-              <b>我已完成环境与硬件检查，确认状态正常，准备新建并开始采集</b>
-            </a-checkbox>
-            <span class="muted" style="font-size:12px;margin-left:24px">
-              注：开始采集后，平台或现场语音/按键录完的数据将自动归属到本任务。所选工位与设备暂存于当前浏览器本地用于展示，待后端任务接口扩展设备绑定字段后可无缝透传。
-            </span>
-          </div>
-        </div>
-      </a-spin>
+      <label class="tw-confirm-row" :class="{ checked: envConfirmed }">
+        <a-checkbox v-model:checked="envConfirmed">
+          <span class="tw-confirm-text">已完成设备与环境检查，确认无误</span>
+        </a-checkbox>
+      </label>
     </div>
 
     <!-- 底部操作栏 -->
@@ -1069,32 +787,43 @@ function fmtTime(iso?: string | null): string {
 
       <template v-if="isEdit">
         <a-button @click="emit('close')">取消</a-button>
-        <a-button type="primary" :loading="submitMode === 'update'" :disabled="submitting" @click="saveEdit">
+        <a-button
+          type="primary"
+          :loading="submitMode === 'update'"
+          :disabled="submitting"
+          @click="saveEdit"
+        >
           保存修改
         </a-button>
       </template>
 
       <template v-else-if="step === 1">
         <a-button @click="emit('close')">取消</a-button>
-        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">存为草稿</a-button>
-        <a-button type="primary" @click="goStep2">下一步：选择设备</a-button>
+        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
+          存为草稿
+        </a-button>
+        <a-button type="primary" @click="goStep2">下一步</a-button>
       </template>
 
       <template v-else-if="step === 2">
-        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">存为草稿</a-button>
+        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
+          存为草稿
+        </a-button>
         <a-button @click="step = 1">上一步</a-button>
-        <a-button type="primary" @click="goStep3">下一步：环境自检</a-button>
+        <a-button type="primary" @click="goStep3">下一步</a-button>
       </template>
 
       <template v-else>
-        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">存为草稿</a-button>
+        <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
+          存为草稿
+        </a-button>
         <a-button @click="step = 2">上一步</a-button>
         <a-button
           :loading="submitMode === 'ready'"
           :disabled="!envConfirmed || submitting"
           @click="createTask(false)"
         >
-          仅创建待开始
+          仅创建
         </a-button>
         <a-button
           type="primary"
@@ -1102,7 +831,7 @@ function fmtTime(iso?: string | null): string {
           :disabled="!envConfirmed || submitting"
           @click="createTask(true)"
         >
-          确认正常 · 创建并开始采集
+          创建并开始采集
         </a-button>
       </template>
     </div>
@@ -1111,24 +840,25 @@ function fmtTime(iso?: string | null): string {
 
 <style scoped>
 .tw-steps {
-  margin: 2px 0 16px;
+  margin: 4px 0 20px;
 }
-.tw-scroll-body {
+.tw-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 66vh;
+  gap: 16px;
+  max-height: 64vh;
   overflow-y: auto;
   padding-right: 2px;
 }
 .tw-mode-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .tw-field-lbl {
   font-size: 13px;
   font-weight: 500;
+  color: var(--text);
 }
 .tw-req {
   color: var(--crit);
@@ -1140,40 +870,58 @@ function fmtTime(iso?: string | null): string {
 }
 .tw-mode-card {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px 12px;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
-  text-align: left;
-  color: inherit;
+  color: var(--text);
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.tw-mode-card:hover:not(.is-disabled):not(.active) {
+  border-color: var(--line-strong);
 }
 .tw-mode-card.active {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 .tw-mode-card.is-disabled {
-  opacity: 0.52;
+  opacity: 0.48;
   cursor: not-allowed;
-  filter: grayscale(0.5);
+}
+.tw-radio {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  transition: border-color 0.15s ease;
+}
+.tw-mode-card.active .tw-radio {
+  border-color: var(--accent);
+}
+.tw-mode-card.active .tw-radio::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
 }
 .tw-mode-title {
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 500;
 }
-.tw-mode-card p {
-  font-size: 12px;
-  line-height: 1.4;
-  margin: 0;
+.tw-form :deep(.ant-form-item) {
+  margin-bottom: 14px;
 }
-.tw-form {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.tw-form :deep(.ant-form-item-label) {
+  padding-bottom: 5px;
 }
 .tw-row-2 {
   display: grid;
@@ -1195,42 +943,38 @@ function fmtTime(iso?: string | null): string {
 .tw-station-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 12px;
 }
-.tw-meta-strip {
+.tw-dev-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
   align-items: center;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  font-size: 12.5px;
+  justify-content: space-between;
+  margin-bottom: 10px;
 }
-.tw-meta-strip em {
-  font-style: normal;
-  margin-right: 4px;
+.tw-count {
+  font-size: 12px;
+  color: var(--muted);
 }
 .tw-dev-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 .tw-dev-card {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
-  cursor: pointer;
+  color: var(--text);
   text-align: left;
-  color: inherit;
-  transition: border-color 0.15s, background-color 0.15s;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.tw-dev-card:hover:not(.on) {
+  border-color: var(--line-strong);
 }
 .tw-dev-card.on {
   border-color: var(--accent);
@@ -1239,17 +983,18 @@ function fmtTime(iso?: string | null): string {
 .tw-ck {
   width: 16px;
   height: 16px;
-  margin-top: 2px;
   flex: none;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   display: grid;
   place-items: center;
-  color: var(--accent-text);
   background: var(--surface);
+  color: #fff;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .tw-dev-card.on .tw-ck {
-  border-color: var(--accent);
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
 }
 .tw-dev-info {
   flex: 1;
@@ -1258,92 +1003,108 @@ function fmtTime(iso?: string | null): string {
   flex-direction: column;
   gap: 2px;
 }
-.tw-dev-info b {
-  font-size: 13px;
+.tw-dev-name {
+  font-size: 13.5px;
   font-weight: 500;
+  line-height: 1.35;
 }
-.tw-dev-info small {
-  font-size: 11.5px;
+.tw-dev-type {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.3;
 }
-.tw-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  font-size: 12.5px;
-}
-.tw-summary em {
-  font-style: normal;
-  margin-right: 4px;
-}
-.tw-chk-sections {
+.tw-check-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
-.tw-chk-box {
+.tw-check-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
-  padding: 10px 12px;
 }
-.tw-chk-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  margin-bottom: 8px;
+.tw-check-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  display: grid;
+  place-items: center;
 }
-.tw-chk-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.tw-chk-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  background: var(--surface);
-  border: 1px solid var(--row-line);
-}
-.tw-chk-row.ok {
-  color: var(--good);
-}
-.tw-chk-row.ok b {
-  color: var(--text);
-}
-.tw-chk-row.warn {
-  color: var(--warn);
-}
-.tw-chk-row.warn b {
-  color: var(--text);
-}
-.tw-chk-row.crit {
-  color: var(--crit);
-  background: var(--crit-soft);
-}
-.tw-chk-row.crit b {
-  color: var(--text);
-}
-.tw-confirm-box {
+.tw-check-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
+}
+.tw-check-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+.tw-check-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.tw-check-reset {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  opacity: 0.9;
+}
+.tw-dev-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tw-dev-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.tw-confirm-row {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px;
   border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.tw-confirm-row.checked {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
   background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.tw-confirm-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
 }
 .tw-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin: 16px -24px -20px;
+  margin: 18px -24px -20px;
   padding: 14px 24px;
   border-top: 1px solid var(--line);
   flex-wrap: wrap;

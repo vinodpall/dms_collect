@@ -122,11 +122,10 @@ const taskSceneOpts = computed(() => [
   ...(dict.scenes || []).map((s) => ({ value: s.id, label: s.short_name || s.name })),
 ])
 
-const statusCountOf = (key: string) => tasksStore.statusCounts?.[key] ?? 0
-const totalStatusCount = computed(() => {
-  const vals = Object.values(tasksStore.statusCounts || {})
-  return vals.length ? vals.reduce((a, b) => a + (Number(b) || 0), 0) : tasksStore.total
-})
+const TASK_STATUS_OPTS = [
+  { value: 'all', label: '全部状态' },
+  ...STATUS_KEYS.map((k) => ({ value: k, label: TASK_ST[k][1] })),
+]
 
 async function fetchTasks(silent = false) {
   try {
@@ -587,29 +586,8 @@ const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || te
     </div>
 
     <div class="card">
-      <!-- 状态筛选胶囊（来自后端 status_counts） -->
-      <div class="tk-status-bar">
-        <button
-          type="button"
-          class="chip"
-          :aria-pressed="taskQuery.status === 'all'"
-          @click="taskQuery.status = 'all'"
-        >
-          全部 <span class="n num">{{ totalStatusCount }}</span>
-        </button>
-        <button
-          v-for="k in STATUS_KEYS"
-          :key="k"
-          type="button"
-          class="chip"
-          :aria-pressed="taskQuery.status === k"
-          @click="taskQuery.status = k"
-        >
-          {{ TASK_ST[k][1] }} <span class="n num">{{ statusCountOf(k) }}</span>
-        </button>
-      </div>
-
       <div class="toolbar">
+        <a-select v-model:value="taskQuery.status" style="width:128px" aria-label="状态" :options="TASK_STATUS_OPTS" />
         <a-select v-model:value="taskQuery.sceneId" style="width:150px" aria-label="场景" :options="taskSceneOpts" />
         <a-select
           v-model:value="taskQuery.sort"
@@ -885,12 +863,6 @@ const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || te
 <style scoped>
 .tk-live-wrap {
   margin-bottom: 14px;
-}
-.tk-status-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 16px 0;
 }
 .tk-prog-cell {
   display: flex;
