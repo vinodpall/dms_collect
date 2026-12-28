@@ -132,8 +132,8 @@ function extractItems<T>(res: unknown): T[] {
 }
 
 export const tasksApi = {
-  list(params?: CollectTaskListParams) {
-    return api.get<CollectTaskPageResult>('/collect/tasks', params)
+  list(params?: CollectTaskListParams, signal?: AbortSignal) {
+    return api.get<CollectTaskPageResult>('/collect/tasks', params, { signal })
   },
   create(payload: CollectTaskPayload) {
     return api.post<CollectTaskDetail>('/collect/tasks', payload)
@@ -155,11 +155,15 @@ export const tasksApi = {
     return extractItems<CollectTaskLogItem>(res)
   },
   async getRecordings(id: number): Promise<TaskRecordingItem[]> {
-    const res = await api.get<TaskRecordingItem[] | { items?: TaskRecordingItem[] }>(`/collect/tasks/${id}/recordings`)
+    const res = await api.get<TaskRecordingItem[] | { items?: TaskRecordingItem[] }>(
+      `/collect/tasks/${id}/recordings`, undefined, { signal: AbortSignal.timeout(10000) },
+    )
     return extractItems<TaskRecordingItem>(res)
   },
   async getUnassignedRecordings(): Promise<TaskRecordingItem[]> {
-    const res = await api.get<TaskRecordingItem[] | { items?: TaskRecordingItem[] }>('/collect/recordings/unassigned')
+    const res = await api.get<TaskRecordingItem[] | { items?: TaskRecordingItem[] }>(
+      '/collect/recordings/unassigned', undefined, { signal: AbortSignal.timeout(10000) },
+    )
     return extractItems<TaskRecordingItem>(res)
   },
   assignRecordings(dirs: string[], taskId?: number | null) {

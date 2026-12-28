@@ -1,23 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import TeleopControlPanel from './TeleopControlPanel.vue'
+import { useVisiblePoll } from './useVisiblePoll'
+import { useTaskControl } from '@/stores/taskControl'
 import {
   ApiError,
-  subscribeTeleopRecorded,
   tasksApi,
   type CollectTaskAction,
   type CollectTaskDetail,
   type CollectTaskItem,
   type CollectTaskLogItem,
   type TaskRecordingItem,
-  type TeleopMonitorOut,
-  type TeleopProcessItem,
 } from '@/api'
 import { TASK_ST } from '@/constants'
-import { TASK_ACTION_META, taskCountSummary, getTaskEnvSnapshot, removeTaskEnvSnapshot } from '@/stores/tasks'
+import { useTasks, taskStatusText, TASK_ACTION_META, taskCountSummary, getTaskEnvSnapshot, removeTaskEnvSnapshot } from '@/stores/tasks'
 import { useDevices, DV_ST } from '@/stores/devices'
 import { useSession } from '@/stores/session'
 import { confirmDlg } from '@/composables/confirm'
@@ -25,8 +23,8 @@ import { toast } from '@/composables/toast'
 
 const props = defineProps<{
   taskId: number | null
-  monitor: TeleopMonitorOut | null
-  processes?: TeleopProcessItem[]
+  initialTab: 'overview' | 'recordings'
+  revision: number
   runningTask: CollectTaskItem | null
 }>()
 
@@ -38,11 +36,12 @@ const emit = defineEmits<{
   openImportJob: [importId: number]
   openEpisode: [episodeId: number]
   openUnassigned: [taskId: number]
-  refreshMonitor: []
 }>()
 
 const session = useSession()
 const devicesStore = useDevices()
+const tasks = useTasks()
+const control = useTaskControl()
 const mayOperate = computed(() => session.can('tasks'))
 
 const open = computed(() => props.taskId !== null)
@@ -59,139 +58,96 @@ const logsLoading = ref(false)
 const actionBusy = ref<CollectTaskAction | 'delete' | 'import' | null>(null)
 const recBusyKey = ref<string | null>(null)
 
-let wsUnsub: (() => void) | null = null
-let pollTimer: ReturnType<typeof setInterval> | null = null
-
-function stopLiveSync() {
-  if (wsUnsub) {
-    wsUnsub()
-    wsUnsub = null
-  }
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function startLiveSync() {
-  stopLiveSync()
-  if (!props.taskId) return
-  wsUnsub = subscribeTeleopRecorded((ev) => {
-    if (ev.task_id === props.taskId) {
-      toast(`新录完 1 条：${ev.dir}（${ev.recorded_frames ?? 0} 帧，丢 ${ev.dropped_frames ?? 0} 帧）`)
-      loadDetail(true)
-      loadRecordings(true)
-    }
-  })
-  pollTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && detail.value?.status === 'running') {
-      loadRecordings(true)
-      loadDetail(true)
-    }
-  }, 5000)
-}
+let detailSeq = 0
+let recSeq = 0
+let logSeq = 0
 
 async function loadDetail(silent = false) {
-  if (!props.taskId) return
+  const id = props.taskId
+  if (!id) return
+  const seq = ++detailSeq
   if (!silent) loading.value = true
   try {
-    detail.value = await tasksApi.get(props.taskId)
+    const data = await tasksApi.get(id)
+    if (seq === detailSeq && id === props.taskId) detail.value = data
   } catch (err: any) {
-    if (!silent) toast(err?.message || '加载任务详情失败', { type: 'crit' })
+    if (!silent && seq === detailSeq) toast(err?.message || '加载任务详情失败', { type: 'crit' })
   } finally {
-    if (!silent) loading.value = false
+    if (seq === detailSeq) loading.value = false
   }
 }
 
 async function loadRecordings(silent = false) {
-  if (!props.taskId) return
+  const id = props.taskId
+  if (!id || tab.value !== 'recordings') return
+  const seq = ++recSeq
   if (!silent) recordingsLoading.value = true
   try {
-    recordings.value = await tasksApi.getRecordings(props.taskId)
+    const data = await tasks.fetchRecordings(id)
+    if (seq === recSeq && id === props.taskId) recordings.value = data
   } catch (err: any) {
-    if (!silent) toast(err?.message || '加载任务录制失败', { type: 'warn' })
+    if (!silent && seq === recSeq) toast(err?.message || '加载录制记录失败', { type: 'warn' })
   } finally {
-    if (!silent) recordingsLoading.value = false
+    if (seq === recSeq) recordingsLoading.value = false
   }
 }
 
 async function loadLogs(silent = false) {
-  if (!props.taskId) return
+  const id = props.taskId
+  if (!id || tab.value !== 'logs') return
+  const seq = ++logSeq
   if (!silent) logsLoading.value = true
   try {
-    logs.value = await tasksApi.getLogs(props.taskId)
+    const data = await tasksApi.getLogs(id)
+    if (seq === logSeq && id === props.taskId) logs.value = data
   } catch (err: any) {
-    if (!silent) toast(err?.message || '加载任务日志失败', { type: 'warn' })
+    if (!silent && seq === logSeq) toast(err?.message || '加载任务日志失败', { type: 'warn' })
   } finally {
-    if (!silent) logsLoading.value = false
+    if (seq === logSeq) logsLoading.value = false
   }
 }
 
-async function loadAll() {
-  if (!props.taskId) return
-  await Promise.allSettled([loadDetail(), loadRecordings(), loadLogs()])
-}
+watch(() => props.taskId, id => {
+  detailSeq++
+  recSeq++
+  logSeq++
+  detail.value = null
+  recordings.value = []
+  logs.value = []
+  tab.value = props.initialTab
+  recStateFilter.value = 'all'
+  if (id && getTaskEnvSnapshot(id)) void devicesStore.fetchAll().catch(() => {})
+}, { immediate: true })
 
-watch(
-  () => props.taskId,
-  (id) => {
-    if (id !== null) {
-      tab.value = 'overview'
-      recStateFilter.value = 'all'
-      detail.value = null
-      recordings.value = []
-      logs.value = []
-      loadAll()
-      startLiveSync()
-    } else {
-      stopLiveSync()
-      detail.value = null
-      recordings.value = []
-      logs.value = []
-    }
-  },
-  { immediate: true },
-)
+watch([() => props.taskId, tab, () => props.revision], ([id, current], previous) => {
+  if (!id) return
+  const silent = previous?.[0] === id && previous?.[1] === current
+  if (!detail.value || silent) void loadDetail(silent)
+  if (current === 'recordings') void loadRecordings(silent)
+  if (current === 'logs') void loadLogs(silent)
+}, { immediate: true })
 
-onBeforeUnmount(() => {
-  stopLiveSync()
-})
+useVisiblePoll(() => open.value && detail.value && (detail.value.status === 'running' || tab.value === 'recordings') ? 5000 : 0,
+  async () => {
+    if (actionBusy.value || recBusyKey.value || loading.value || recordingsLoading.value) return
+    await Promise.allSettled([loadDetail(true), loadRecordings(true)])
+  }, false)
 
 const canEdit = computed(() => detail.value?.status === 'draft' || detail.value?.status === 'ready')
 const canDelete = computed(() => detail.value?.status === 'draft')
-const showTeleopControl = computed(() =>
-  detail.value?.status === 'running' || detail.value?.status === 'paused',
-)
+const otherTask = computed(() => props.runningTask && props.runningTask.id !== props.taskId &&
+  (detail.value?.status === 'paused' || detail.value?.status === 'ready') ? props.runningTask : null)
+const blockedReason = computed(() => detail.value?.status === 'running' ? control.blocked : '')
 
 const statusBadge = computed(() => {
   const t = detail.value
   if (!t) return { kind: '' as const, text: '' }
   const def = TASK_ST[t.status]
-  return { kind: def?.[0] || '', text: t.status_label || def?.[1] || t.status }
+  return { kind: def?.[0] || '', text: taskStatusText(t.status, t.status_label) }
 })
 
-const stats = computed(() => {
-  const list = recordings.value
-  const fromRec = {
-    total: list.length,
-    importable: list.filter((r) => r.state === 'ready' && r.can_import !== false).length,
-    imported: list.filter((r) => r.state === 'imported').length,
-    discarded: list.filter((r) => r.state === 'discarded' || r.discarded).length,
-  }
-  const summary = detail.value ? taskCountSummary(detail.value) : { recorded: 0, imported: 0, ready: 0, target: 0 }
-  return {
-    total: fromRec.total || summary.recorded,
-    importable: fromRec.importable,
-    imported: fromRec.imported || summary.imported,
-    discarded: fromRec.discarded || (detail.value?.discarded_count ?? 0),
-    target: summary.target,
-  }
-})
-
-const progressPct = computed(() => {
-  if (!stats.value.target) return 0
-  return Math.min(100, Math.round((stats.value.total / stats.value.target) * 100))
-})
+const stats = computed(() => detail.value ? taskCountSummary(detail.value) : null)
+const importableCount = computed(() => recordings.value.filter(r => r.state === 'ready' && !r.discarded && r.can_import !== false).length)
 
 const filteredRecordings = computed(() => {
   if (recStateFilter.value === 'all') return recordings.value
@@ -203,7 +159,7 @@ const filteredRecordings = computed(() => {
 
 function recStateKind(state: string): 'good' | 'warn' | 'crit' | 'info' | '' {
   if (state === 'ready' || state === 'imported') return 'good'
-  if (state === 'importing') return 'info'
+  if (state === 'importing' || state === 'copying') return 'info'
   if (state === 'discarded') return 'warn'
   if (state === 'incomplete' || state === 'missing') return 'crit'
   return ''
@@ -232,6 +188,8 @@ function extractOccupant(data: any): { id?: number; label: string } {
 
 async function doTransition(action: CollectTaskAction) {
   if (!detail.value || !mayOperate.value || actionBusy.value) return
+  const target = detail.value
+  if (!target.actions?.includes(action) || control.taskBlock(target, action)) return
   const meta = TASK_ACTION_META[action]
   if (meta?.confirmTitle) {
     const ok = await confirmDlg({
@@ -243,14 +201,15 @@ async function doTransition(action: CollectTaskAction) {
     if (!ok) return
   }
 
+  if (props.taskId !== target.id) return
   actionBusy.value = action
   try {
-    const updated = await tasksApi.transition(detail.value.id, action)
-    detail.value = updated
-    toast(`已执行：${meta?.label || action}`)
+    const updated = await control.transition(target, action)
+    if (props.taskId === target.id) detail.value = updated
+    toast(`${meta.label}成功`)
     emit('changed')
-    loadLogs(true)
   } catch (err: any) {
+    emit('changed')
     const code = err instanceof ApiError ? err.code : -1
     if (code === 40902) {
       const occ = extractOccupant(err?.data)
@@ -286,6 +245,7 @@ const envDeviceTags = computed(() => {
       return {
         key: String(id),
         name: live.name,
+        note: live.statusNote,
         tip: `${live.id} · ${statusText}${live.statusNote ? ` · ${live.statusNote}` : ''}`,
         kind: DV_ST[live.st]?.[0] || '',
       }
@@ -325,13 +285,9 @@ const fullRowInfoItems = computed(() => {
   return items
 })
 
-const showProgressCard = computed(() => stats.value.target > 0 || stats.value.total > 0)
-const hasSubStats = computed(() =>
-  stats.value.importable > 0 || stats.value.imported > 0 || stats.value.discarded > 0,
-)
-
 async function doDelete() {
   if (!detail.value || !mayOperate.value || actionBusy.value) return
+  const id = detail.value.id
   const ok = await confirmDlg({
     title: `删除草稿「${detail.value.name}」？`,
     msg: '草稿删除后无法恢复。',
@@ -341,11 +297,11 @@ async function doDelete() {
   if (!ok) return
   actionBusy.value = 'delete'
   try {
-    await tasksApi.remove(detail.value.id)
-    removeTaskEnvSnapshot(detail.value.id)
+    await tasksApi.remove(id)
+    removeTaskEnvSnapshot(id)
     toast('草稿已删除')
     emit('changed')
-    emit('close')
+    if (props.taskId === id) emit('close')
   } catch (err: any) {
     toast(err?.message || '删除草稿失败', { type: 'crit' })
   } finally {
@@ -358,12 +314,7 @@ async function doImportRecordings() {
   actionBusy.value = 'import'
   try {
     const res = await tasksApi.importRecordings(detail.value.id)
-    const tip =
-      res.remaining > 0
-        ? `已创建导入任务 #${res.import_id}（本次 ${res.recording_count} 条，尚余 ${res.remaining} 条可继续导入）`
-        : `已创建导入任务 #${res.import_id}（共 ${res.recording_count} 条），正在进入校验`
-    toast(tip)
-    await Promise.allSettled([loadDetail(true), loadRecordings(true), loadLogs(true)])
+    toast(`已提交 ${res.recording_count} 条录制${res.remaining ? '，剩余 ' + res.remaining + ' 条' : ''}`)
     emit('changed')
     emit('openImportJob', res.import_id)
   } catch (err: any) {
@@ -374,13 +325,12 @@ async function doImportRecordings() {
 }
 
 async function toggleDiscard(rec: TaskRecordingItem) {
-  if (!mayOperate.value || rec.id == null) return
+  if (!mayOperate.value || recBusyKey.value || rec.id == null) return
   const next = !(rec.discarded || rec.state === 'discarded')
   recBusyKey.value = `discard:${rec.id}`
   try {
     await tasksApi.discardRecording(rec.id, next)
     toast(next ? '已标为废品' : '已取消废品标记')
-    await Promise.allSettled([loadRecordings(true), loadDetail(true)])
     emit('changed')
   } catch (err: any) {
     toast(err?.message || '更新废品标记失败', { type: 'crit' })
@@ -401,7 +351,6 @@ async function unassignRecording(rec: TaskRecordingItem) {
   try {
     await tasksApi.assignRecordings([rec.dir])
     toast('已取消归属')
-    await Promise.allSettled([loadRecordings(true), loadDetail(true)])
     emit('changed')
   } catch (err: any) {
     toast(err?.message || '取消归属失败', { type: 'crit' })
@@ -425,7 +374,7 @@ const recCols = [
   <a-drawer
     :open="open"
     placement="right"
-    :width="'min(740px, 95vw)'"
+    :width="'min(880px, 96vw)'"
     :closable="false"
     :body-style="{ padding: '18px 24px 24px' }"
     :header-style="{ padding: '18px 24px 0', borderBottom: 0 }"
@@ -440,13 +389,6 @@ const recCols = [
             <StatusBadge :kind="statusBadge.kind" :text="statusBadge.text" />
           </div>
           <div class="row" style="gap:6px">
-            <a-button
-              v-if="canEdit && mayOperate"
-              size="small"
-              @click="emit('edit', detail)"
-            >
-              <AppIcon name="pencil" size="sm" />编辑
-            </a-button>
             <button type="button" class="icon-btn" aria-label="关闭" @click="emit('close')">
               <AppIcon name="x" />
             </button>
@@ -454,9 +396,9 @@ const recCols = [
         </div>
         <h2 class="td-title">{{ detail.name }}</h2>
         <a-tabs v-model:active-key="tab" :tab-bar-style="{ marginBottom: 0 }">
-          <a-tab-pane key="overview" tab="概览与执行" />
-          <a-tab-pane key="recordings" :tab="recordings.length > 0 ? `录制记录 (${recordings.length})` : '录制记录'" />
-          <a-tab-pane key="logs" :tab="logs.length > 0 ? `任务日志 (${logs.length})` : '任务日志'" />
+          <a-tab-pane key="overview" tab="任务信息" />
+          <a-tab-pane key="recordings" tab="录制记录" />
+          <a-tab-pane key="logs" tab="任务日志" />
         </a-tabs>
       </div>
       <div v-else class="row between">
@@ -469,55 +411,15 @@ const recCols = [
 
     <a-spin :spinning="loading && !detail">
       <div v-if="detail" class="td-body">
-        <!-- Tab 1：概览与执行 -->
         <template v-if="tab === 'overview'">
-          <!-- 1. 采集进度（有数据或有目标时展示；子指标仅展示非零项） -->
-          <div v-if="showProgressCard" class="td-progress-card">
-            <div class="td-prog-head">
-              <span class="td-prog-label">采集进度</span>
-              <div class="td-prog-figures num">
-                <b>{{ stats.total }}</b>
-                <span v-if="stats.target" class="muted"> / {{ stats.target }}</span>
-                <span v-else class="muted"> 条</span>
-                <span v-if="stats.target > 0" class="td-prog-pct">{{ progressPct }}%</span>
-              </div>
-            </div>
-            <a-progress
-              v-if="stats.target > 0"
-              :percent="progressPct"
-              :show-info="false"
-              :stroke-width="4"
-              :status="progressPct >= 100 ? 'success' : 'normal'"
-            />
-            <div v-if="hasSubStats" class="td-sub-stats">
-              <span v-if="stats.importable > 0" class="td-sub-chip info">
-                可导入 <b class="num">{{ stats.importable }}</b>
-              </span>
-              <span v-if="stats.imported > 0" class="td-sub-chip good">
-                已入库 <b class="num">{{ stats.imported }}</b>
-              </span>
-              <span v-if="stats.discarded > 0" class="td-sub-chip warn">
-                废品 <b class="num">{{ stats.discarded }}</b>
-              </span>
-            </div>
+          <div v-if="stats" class="td-summary num">
+            <span>已录 <b>{{ stats.recorded }}</b><template v-if="stats.target"> / {{ stats.target }}</template> 条</span>
+            <span>已入库 <b>{{ stats.imported }}</b> 条</span>
+            <span v-if="stats.ready">可导入 {{ stats.ready }} 条</span>
+            <span v-if="detail.discarded_count">已标废 {{ detail.discarded_count }} 条</span>
+            <a-button type="link" size="small" @click="tab = 'recordings'">查看记录</a-button>
           </div>
-
-          <!-- 2. 遥操作控制 -->
-          <TeleopControlPanel
-            v-if="showTeleopControl"
-            :monitor="monitor"
-            :processes="processes"
-            :running-task="detail.status === 'running' ? detail : runningTask"
-            compact
-            hide-task-link
-            @refresh-monitor="emit('refreshMonitor')"
-            @controlled="() => { loadRecordings(true); loadDetail(true) }"
-            @open-task="(id) => emit('openTask', id)"
-          />
-
-          <!-- 3. 任务信息（2 列紧凑网格，过滤空字段与重复字段） -->
           <section v-if="basicInfoItems.length || fullRowInfoItems.length" class="td-section">
-            <h3 class="td-sec-title">任务信息</h3>
             <div class="td-info-card">
               <div v-if="basicInfoItems.length" class="td-info-grid">
                 <div v-for="item in basicInfoItems" :key="item.key" class="td-info-item">
@@ -544,9 +446,9 @@ const recCols = [
           <!-- 4. 采集环境 -->
           <section v-if="envSnapshot" class="td-section">
             <div class="td-sec-head">
-              <h3 class="td-sec-title">采集环境</h3>
+              <h3 class="td-sec-title">采集环境 · 仅本机</h3>
               <span v-if="envSnapshot.checkedAt" class="mono muted td-sec-meta">
-                自检于 {{ envSnapshot.checkedAt }}
+                现场确认于 {{ envSnapshot.checkedAt }}
               </span>
             </div>
             <div class="td-info-card">
@@ -564,12 +466,12 @@ const recCols = [
                 </div>
               </div>
               <div v-if="envDeviceTags.length" class="td-env-devs">
-                <span class="td-info-k">关联设备</span>
+                <span class="td-info-k">所选设备</span>
                 <div class="row wrap" style="gap:6px">
                   <a-tooltip v-for="t in envDeviceTags" :key="t.key" :title="t.tip">
                     <span class="td-dev-chip">
                       <span v-if="t.kind" class="dot-s" :class="t.kind" />
-                      {{ t.name }}
+                      {{ t.name }}<small v-if="t.note" class="muted">{{ t.note }}</small>
                     </span>
                   </a-tooltip>
                 </div>
@@ -590,6 +492,7 @@ const recCols = [
                 :options="[
                   { value: 'all', label: '全部状态' },
                   { value: 'ready', label: '可导入' },
+                  { value: 'copying', label: '保存中' },
                   { value: 'imported', label: '已入库' },
                   { value: 'importing', label: '导入中' },
                   { value: 'discarded', label: '废品' },
@@ -597,19 +500,19 @@ const recCols = [
                   { value: 'missing', label: '缺失' },
                 ]"
               />
-              <a-button size="small" @click="emit('openUnassigned', detail.id)">
-                认领未归属
+              <a-button v-if="mayOperate" size="small" @click="emit('openUnassigned', detail.id)">
+                认领录制
               </a-button>
             </div>
             <a-button
-              v-if="stats.importable > 0"
+              v-if="importableCount > 0"
               size="small"
               type="primary"
               :loading="actionBusy === 'import'"
               :disabled="!mayOperate || !!actionBusy"
               @click="doImportRecordings"
             >
-              导入可导入录制 ({{ stats.importable }})
+              导入可用项 ({{ importableCount }})
             </a-button>
           </div>
 
@@ -618,12 +521,13 @@ const recCols = [
             row-key="dir"
             :loading="recordingsLoading"
             :columns="recCols"
+            :scroll="{ x: 780 }"
             :data-source="filteredRecordings"
             :pagination="{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true, showTotal: (n: number) => `共 ${n} 条` }"
           >
             <template #bodyCell="{ column, record }">
               <div v-if="column.key === 'dir'" class="cell-main">
-                <span class="mono" :title="record.dir">{{ record.dir }}</span>
+                <span class="mono cell-ellipsis" :title="record.dir">{{ record.dir }}</span>
                 <small v-if="fmtTime(record.recorded_at || record.created_at)" class="muted">
                   {{ fmtTime(record.recorded_at || record.created_at) }}
                 </small>
@@ -635,10 +539,7 @@ const recCols = [
               />
               <template v-else-if="column.key === 'quality'">
                 <a-tooltip v-if="record.quality" :title="record.quality.text || undefined">
-                  <StatusBadge
-                    :kind="record.quality.passed ? 'good' : 'crit'"
-                    :text="record.quality.passed ? '通过' : '未通过'"
-                  />
+                  <span :style="{ color: record.quality.passed ? 'var(--muted)' : 'var(--crit)' }">{{ record.quality.passed ? '通过' : '未通过' }}</span>
                 </a-tooltip>
                 <span v-else class="muted">待质检</span>
               </template>
@@ -652,7 +553,7 @@ const recCols = [
               <span v-else-if="column.key === 'duration'" class="mono">
                 {{ record.duration_s != null ? fmtDur(record.duration_s) : '' }}
               </span>
-              <span v-else-if="column.key === 'started_from' && record.started_from" class="tag">
+              <span v-else-if="column.key === 'started_from' && record.started_from" class="muted">
                 {{ record.started_from === 'onsite' ? '现场' : record.started_from === 'platform' ? '平台' : record.started_from }}
               </span>
               <div v-else-if="column.key === 'act'" class="act-links" style="flex-wrap:wrap">
@@ -673,22 +574,22 @@ const recCols = [
                   导入#{{ record.import_job_id }}
                 </a-button>
                 <a-button
-                  v-if="record.id != null && record.state !== 'imported' && record.state !== 'importing'"
+                  v-if="record.id != null && !['imported', 'importing', 'copying'].includes(record.state)"
                   size="small"
                   type="link"
                   :danger="!(record.discarded || record.state === 'discarded')"
                   :loading="recBusyKey === `discard:${record.id}`"
-                  :disabled="!mayOperate"
+                  :disabled="!mayOperate || !!recBusyKey"
                   @click="toggleDiscard(record)"
                 >
                   {{ record.discarded || record.state === 'discarded' ? '恢复' : '标废' }}
                 </a-button>
                 <a-button
-                  v-if="record.state !== 'imported' && record.state !== 'importing'"
+                  v-if="!['imported', 'importing', 'copying'].includes(record.state)"
                   size="small"
                   type="link"
                   :loading="recBusyKey === `unassign:${record.dir}`"
-                  :disabled="!mayOperate"
+                  :disabled="!mayOperate || !!recBusyKey"
                   @click="unassignRecording(record)"
                 >
                   移出
@@ -729,31 +630,43 @@ const recCols = [
     </a-spin>
 
     <template #footer>
-      <div v-if="detail" class="td-footer">
-        <div>
-          <a-button
-            v-if="canDelete"
-            danger
-            :loading="actionBusy === 'delete'"
-            :disabled="!mayOperate || !!actionBusy"
-            @click="doDelete"
-          >
-            删除草稿
-          </a-button>
+      <div class="td-actions">
+        <div v-if="otherTask" class="td-context">
+          <span class="cell-ellipsis">当前任务 · {{ otherTask.name }}</span>
+          <a-button type="link" size="small" @click="emit('openTask', otherTask.id)">查看当前任务</a-button>
         </div>
-        <div class="row wrap" style="gap:8px;justify-content:flex-end">
-          <a-button
-            v-for="act in detail.actions || []"
-            :key="act"
-            :type="TASK_ACTION_META[act]?.btnType || 'default'"
-            :danger="TASK_ACTION_META[act]?.danger"
-            :loading="actionBusy === act"
-            :disabled="!mayOperate || !!actionBusy"
-            @click="doTransition(act)"
-          >
-            {{ TASK_ACTION_META[act]?.label || act }}
-          </a-button>
-          <a-button @click="emit('close')">关闭</a-button>
+        <div v-else-if="blockedReason" class="td-context">{{ blockedReason }}</div>
+        <div v-if="detail" class="td-footer">
+          <div>
+            <a-button
+              v-if="canDelete && mayOperate"
+              danger
+              :loading="actionBusy === 'delete'"
+              :disabled="!mayOperate || !!actionBusy"
+              @click="doDelete"
+            >
+              删除草稿
+            </a-button>
+          </div>
+          <div class="row wrap" style="gap:8px;justify-content:flex-end">
+            <a-button
+              v-if="canEdit && mayOperate"
+              @click="emit('edit', detail)"
+            >编辑</a-button>
+            <a-button
+              v-for="act in mayOperate ? detail.actions || [] : []"
+              :key="act"
+              :type="TASK_ACTION_META[act]?.btnType || 'default'"
+              :danger="TASK_ACTION_META[act]?.danger"
+              :loading="actionBusy === act"
+              :disabled="!!actionBusy || !!control.taskBlock(detail, act)"
+              :title="control.taskBlock(detail, act) || undefined"
+              @click="doTransition(act)"
+            >
+              {{ TASK_ACTION_META[act]?.label || act }}
+            </a-button>
+            <a-button @click="emit('close')">关闭</a-button>
+          </div>
         </div>
       </div>
     </template>
@@ -768,7 +681,8 @@ const recCols = [
   width: 100%;
 }
 .td-title {
-  font-size: 19px;
+  overflow-wrap: anywhere;
+  font-size: 17px;
   font-weight: 600;
   color: var(--title);
   line-height: 1.3;
@@ -779,60 +693,17 @@ const recCols = [
   flex-direction: column;
   gap: 18px;
 }
-.td-progress-card {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-  padding: 14px 16px;
+.td-context, .td-summary {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.td-prog-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.td-prog-label {
+  align-items: center;
+  gap: 16px;
+  color: var(--muted);
   font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
 }
-.td-prog-figures {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  font-size: 13.5px;
-}
-.td-prog-figures b {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--title);
-  line-height: 1.1;
-}
-.td-prog-pct {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.td-sub-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding-top: 2px;
-  font-size: 12px;
-}
-.td-sub-chip {
-  color: var(--muted);
-}
-.td-sub-chip b {
-  font-weight: 600;
-  margin-left: 2px;
-}
-.td-sub-chip.info b { color: var(--accent-text); }
-.td-sub-chip.good b { color: var(--good); }
-.td-sub-chip.warn b { color: var(--warn); }
+.td-context { margin-bottom: 8px; color: var(--muted); }
+.td-summary { flex-wrap: wrap; padding: 0 0 14px; border-bottom: 1px solid var(--line); }
+.td-summary b { color: var(--title); font-size: 16px; }
+.td-summary .ant-btn { margin-left: auto; }
 .td-section {
   display: flex;
   flex-direction: column;
@@ -911,8 +782,9 @@ const recCols = [
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  min-height: 26px;
+  padding: 4px 10px;
+  flex-wrap: wrap;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -941,7 +813,9 @@ const recCols = [
   color: var(--text);
   margin-top: 3px;
 }
+.td-actions { width: 100%; min-width: 0; }
 .td-footer {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;

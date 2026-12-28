@@ -16,7 +16,9 @@ import {
 } from '@/api'
 import { useDict } from '@/stores/dict'
 import { useSession } from '@/stores/session'
-import { useDevices, type Device } from '@/stores/devices'
+import { useTaskControl } from '@/stores/taskControl'
+import { useTasks } from '@/stores/tasks'
+import { DV_ST, useDevices, type Device } from '@/stores/devices'
 import { saveTaskEnvSnapshot } from '@/stores/tasks'
 import { confirmDlg } from '@/composables/confirm'
 import { toast } from '@/composables/toast'
@@ -34,13 +36,16 @@ const emit = defineEmits<{
 
 const dict = useDict()
 const session = useSession()
+const control = useTaskControl()
+const tasks = useTasks()
+const startDisabled = computed(() => !!tasks.runningTask || !!control.blocked)
 const devicesStore = useDevices()
 
 const isEdit = computed(() => Boolean(props.task?.id))
 const modalTitle = computed(() => (isEdit.value ? `编辑采集任务 #${props.task?.id}` : '新建采集任务'))
 const modalWidth = computed(() => (isEdit.value ? 580 : 660))
 
-const STEP_LABELS = ['基础配置', '选择设备', '环境自检']
+const STEP_LABELS = ['任务配置', '选择设备', '现场确认']
 const step = ref<1 | 2 | 3>(1)
 
 const datasetOpts = ref<DatasetOptionOut[]>([])
@@ -73,6 +78,7 @@ const err = reactive({
   name: '',
   scene: '',
   dataset: '',
+  target: '',
 })
 
 /* 步骤 2：工位与设备 */
@@ -188,10 +194,13 @@ async function ensureDevicesLoaded(force = false) {
   }
 }
 
+let datasetVersion = 0
 async function loadDatasetOptions(sceneId?: number) {
+  const version = ++datasetVersion
   datasetLoading.value = true
   try {
     const opts = await datasetsApi.getOptions(sceneId ? { scene_id: sceneId } : undefined)
+    if (!props.open || version !== datasetVersion) return
     datasetOpts.value = Array.isArray(opts) ? opts : []
     if (!isEdit.value) {
       if (datasetOpts.value.length === 0) {
@@ -221,10 +230,11 @@ async function loadDatasetOptions(sceneId?: number) {
       ]
     }
   } catch {
+    if (version !== datasetVersion) return
     datasetOpts.value = []
     if (!isEdit.value) form.dataset_id = undefined
   } finally {
-    datasetLoading.value = false
+    if (version === datasetVersion) datasetLoading.value = false
   }
 }
 
@@ -245,6 +255,7 @@ function clearErrors() {
   err.name = ''
   err.scene = ''
   err.dataset = ''
+  err.target = ''
 }
 
 function initForm() {
@@ -291,12 +302,11 @@ watch(
     if (!dict.scenes.length) {
       await dict.fetchAll().catch(() => {})
     }
+    if (!props.open) return
+    const previousScene = form.scene_id
     initForm()
-    await Promise.allSettled([
-      loadDatasetOptions(form.scene_id),
-      loadUsersIfAllowed(),
-      !isEdit.value ? ensureDevicesLoaded(false) : Promise.resolve(),
-    ])
+    if (previousScene === form.scene_id) void loadDatasetOptions(form.scene_id)
+    void loadUsersIfAllowed()
   },
   { immediate: true },
 )
@@ -329,13 +339,16 @@ function validateStep1(): boolean {
   } else if (!form.dataset_name.trim()) {
     err.dataset = '请输入新数据集名称'
   }
-  return !err.name && !err.scene && !err.dataset
+  if (form.target_count == null || !Number.isInteger(form.target_count) || form.target_count < 1 || form.target_count > 10000) {
+    err.target = '请输入 1 至 10000 的整数'
+  }
+  return !err.name && !err.scene && !err.dataset && !err.target
 }
 
 async function goStep2() {
   if (!validateStep1()) return
   step.value = 2
-  await ensureDevicesLoaded(false)
+  await ensureDevicesLoaded(selectedStationId.value == null)
 }
 
 function goStep3() {
@@ -380,14 +393,14 @@ function buildPayload(draft?: boolean): CollectTaskPayload {
 }
 
 function persistSnapshot(taskId: number) {
-  if (isEdit.value) return
+  if (isEdit.value || step.value === 1) return
   saveTaskEnvSnapshot(taskId, {
     mode: collectMode.value,
     stationId: selectedStationId.value,
     stationName: selectedStation.value?.name || undefined,
     deviceIds: selectedDevices.value.map((d) => d.numericId),
     deviceLabels: selectedDevices.value.map((d) => d.name),
-    checkedAt: nowTimeStr(),
+    checkedAt: step.value === 3 && envConfirmed.value ? nowTimeStr() : null,
   })
 }
 
@@ -408,7 +421,7 @@ async function saveDraft() {
     step.value = 1
     return
   }
-  if (submitting.value) return
+  if (submitting.value || !session.can('tasks')) return
   submitting.value = true
   submitMode.value = 'draft'
   try {
@@ -426,7 +439,7 @@ async function saveDraft() {
 }
 
 async function saveEdit() {
-  if (!validateStep1() || submitting.value || !props.task) return
+  if (!validateStep1() || submitting.value || !session.can('tasks') || !props.task) return
   submitting.value = true
   submitMode.value = 'update'
   try {
@@ -452,7 +465,7 @@ async function createTask(autoStart: boolean) {
     toast('请先确认已完成设备与环境检查', { type: 'warn' })
     return
   }
-  if (submitting.value) return
+  if (submitting.value || !session.can('tasks')) return
   submitting.value = true
   submitMode.value = autoStart ? 'start' : 'ready'
 
@@ -477,8 +490,8 @@ async function createTask(autoStart: boolean) {
   }
 
   try {
-    const started = await tasksApi.transition(created.id, 'start')
-    toast('任务已创建并开始采集')
+    const started = await control.transition(created, 'start')
+    toast('任务已创建并启动')
     emit('saved', started, true)
     emit('close')
   } catch (e: any) {
@@ -520,6 +533,9 @@ async function createTask(autoStart: boolean) {
     :footer="null"
     centered
     destroy-on-close
+    :closable="!submitting"
+    :mask-closable="!submitting"
+    :keyboard="!submitting"
     @cancel="emit('close')"
   >
     <!-- 新建模式：3 步进度条 -->
@@ -542,29 +558,11 @@ async function createTask(autoStart: boolean) {
     <!-- 步骤 1（以及编辑模式）：采集方式与基础配置 -->
     <div v-if="isEdit || step === 1" class="tw-body">
       <div v-if="!isEdit" class="tw-mode-block">
-        <div class="tw-field-lbl">采集方式 <span class="tw-req">*</span></div>
-        <div class="tw-mode-grid">
-          <button
-            type="button"
-            class="tw-mode-card"
-            :class="{ active: collectMode === 'vr' }"
-            @click="collectMode = 'vr'"
-          >
-            <span class="tw-radio" />
-            <span class="tw-mode-title">VR 遥操作</span>
-          </button>
-
-          <button
-            type="button"
-            class="tw-mode-card is-disabled"
-            disabled
-            aria-disabled="true"
-            title="暂不支持"
-          >
-            <span class="tw-radio" />
-            <span class="tw-mode-title">UMI 手持</span>
-          </button>
-        </div>
+        <span class="tw-field-lbl">采集方式</span>
+        <a-radio-group v-model:value="collectMode">
+          <a-radio value="vr">VR 遥操作</a-radio>
+          <a-radio value="umi" disabled title="暂不支持">UMI 手持</a-radio>
+        </a-radio-group>
       </div>
 
       <a-form layout="vertical" class="tw-form">
@@ -638,7 +636,7 @@ async function createTask(autoStart: boolean) {
             />
           </a-form-item>
 
-          <a-form-item label="目标条数">
+          <a-form-item label="目标条数" required :validate-status="err.target ? 'error' : ''" :help="err.target || undefined">
             <a-input-number
               v-model:value="form.target_count"
               :min="1"
@@ -691,6 +689,7 @@ async function createTask(autoStart: boolean) {
           @change="(val: any) => applyStation(Number(val))"
         />
         <span v-else class="muted" style="font-size: 13px">暂未登记工位</span>
+        <small class="muted">选择仅保存在本机</small>
       </div>
 
       <a-spin :spinning="devicesLoading">
@@ -716,6 +715,7 @@ async function createTask(autoStart: boolean) {
               :key="d.numericId"
               type="button"
               class="tw-dev-card"
+              :aria-pressed="selectedDeviceIds.includes(d.numericId)"
               :class="{ on: selectedDeviceIds.includes(d.numericId) }"
               @click="toggleDevice(d.numericId)"
             >
@@ -724,7 +724,8 @@ async function createTask(autoStart: boolean) {
               </span>
               <span class="tw-dev-info">
                 <span class="tw-dev-name cell-ellipsis" :title="d.name">{{ d.name }}</span>
-                <span class="tw-dev-type cell-ellipsis">{{ d.type }}</span>
+                <span class="tw-dev-type">{{ d.type }} · {{ DV_ST[d.st]?.[1] || d.st }}</span>
+                <span v-if="d.statusNote" class="tw-note">{{ d.statusNote }}</span>
               </span>
             </button>
           </div>
@@ -735,58 +736,36 @@ async function createTask(autoStart: boolean) {
 
     <!-- 步骤 3：环境自检 -->
     <div v-else class="tw-body">
-      <div class="tw-check-list">
-        <div class="tw-check-card">
-          <div class="tw-check-icon">
-            <AppIcon name="cpu" />
+      <div class="tw-review">
+        <b>{{ form.name }}</b>
+        <span class="muted">{{ curScene?.name }} · {{ form.target_count }} 条 · {{ selectedStation?.name || '未指定工位' }}</span>
+        <span>目标数据集　{{ form.dsMode === 'new' ? form.dataset_name : datasetOpts.find(d => d.id === form.dataset_id)?.name }}</span>
+        <details v-if="selectedDevices.length">
+          <summary>已选设备　{{ selectedDevices.length }} 台</summary>
+          <div v-for="device in selectedDevices" :key="device.numericId" class="muted">
+            {{ device.name }} · {{ DV_ST[device.st]?.[1] }} {{ device.statusNote }}
           </div>
-          <div class="tw-check-content">
-            <div class="tw-check-title">设备检查</div>
-            <p class="tw-check-desc">
-              <template v-if="selectedDevices.length > 0">
-                请检查已选的 {{ selectedDevices.length }} 台设备，确保连接稳固、供电正常且状态就绪。
-              </template>
-              <template v-else>
-                请检查现场采集设备，确保连接稳固、供电正常且状态就绪。
-              </template>
-            </p>
-            <div v-if="selectedDevices.length > 0" class="tw-dev-tags">
-              <span v-for="d in selectedDevices" :key="d.numericId" class="tw-dev-tag">
-                {{ d.name }}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div class="tw-check-card">
-          <div class="tw-check-icon">
-            <AppIcon name="shield" />
-          </div>
-          <div class="tw-check-content">
-            <div class="tw-check-title">环境检查</div>
-            <p class="tw-check-desc">
-              请检查工位及作业区域，确保无异物阻碍，工件与工装无明显损坏且已复位到位。
-            </p>
-            <p v-if="curScene?.reset_desc" class="tw-check-reset">
-              复位要求：{{ curScene.reset_desc }}
-            </p>
-          </div>
-        </div>
+        </details>
+      </div>
+      <div class="tw-review">
+        <b>现场检查</b>
+        <span>确认设备供电与连接正常，作业区域无障碍物，工件及工装已复位。</span>
+        <span v-if="curScene?.reset_desc" class="muted">{{ curScene.reset_desc }}</span>
       </div>
 
-      <label class="tw-confirm-row" :class="{ checked: envConfirmed }">
+      <div class="tw-confirm-row" :class="{ checked: envConfirmed }">
         <a-checkbox v-model:checked="envConfirmed">
           <span class="tw-confirm-text">已完成设备与环境检查，确认无误</span>
         </a-checkbox>
-      </label>
+      </div>
     </div>
 
     <!-- 底部操作栏 -->
     <div class="tw-foot">
-      <span v-if="!isEdit" class="tw-step-txt">步骤 {{ step }} / 3</span>
+      <span v-if="step === 3 && startDisabled" class="tw-step-txt">{{ tasks.runningTask ? '已有运行任务，可先创建' : control.blocked }}</span>
 
       <template v-if="isEdit">
-        <a-button @click="emit('close')">取消</a-button>
+        <a-button :disabled="submitting" @click="emit('close')">取消</a-button>
         <a-button
           type="primary"
           :loading="submitMode === 'update'"
@@ -798,40 +777,42 @@ async function createTask(autoStart: boolean) {
       </template>
 
       <template v-else-if="step === 1">
-        <a-button @click="emit('close')">取消</a-button>
+        <a-button :disabled="submitting" @click="emit('close')">取消</a-button>
         <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
           存为草稿
         </a-button>
-        <a-button type="primary" @click="goStep2">下一步</a-button>
+        <a-button type="primary" :disabled="submitting || datasetLoading" @click="goStep2">下一步</a-button>
       </template>
 
       <template v-else-if="step === 2">
         <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
           存为草稿
         </a-button>
-        <a-button @click="step = 1">上一步</a-button>
-        <a-button type="primary" @click="goStep3">下一步</a-button>
+        <a-button :disabled="submitting" @click="step = 1">上一步</a-button>
+        <a-button type="primary" :disabled="submitting || devicesLoading" @click="goStep3">下一步</a-button>
       </template>
 
       <template v-else>
         <a-button :loading="submitMode === 'draft'" :disabled="submitting" @click="saveDraft">
           存为草稿
         </a-button>
-        <a-button @click="step = 2">上一步</a-button>
+        <a-button :disabled="submitting" @click="step = 2">上一步</a-button>
         <a-button
+          :type="startDisabled ? 'primary' : 'default'"
           :loading="submitMode === 'ready'"
           :disabled="!envConfirmed || submitting"
           @click="createTask(false)"
         >
-          仅创建
+          创建任务
         </a-button>
         <a-button
+          v-if="!startDisabled"
           type="primary"
           :loading="submitMode === 'start'"
           :disabled="!envConfirmed || submitting"
           @click="createTask(true)"
         >
-          创建并开始采集
+          创建并启动任务
         </a-button>
       </template>
     </div>
@@ -852,70 +833,14 @@ async function createTask(autoStart: boolean) {
 }
 .tw-mode-block {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
 }
 .tw-field-lbl {
   font-size: 13px;
   font-weight: 500;
   color: var(--text);
-}
-.tw-req {
-  color: var(--crit);
-}
-.tw-mode-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.tw-mode-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--text);
-  cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-.tw-mode-card:hover:not(.is-disabled):not(.active) {
-  border-color: var(--line-strong);
-}
-.tw-mode-card.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.tw-mode-card.is-disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-.tw-radio {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  border-radius: 999px;
-  border: 1.5px solid var(--line-strong);
-  background: var(--surface);
-  display: grid;
-  place-items: center;
-  transition: border-color 0.15s ease;
-}
-.tw-mode-card.active .tw-radio {
-  border-color: var(--accent);
-}
-.tw-mode-card.active .tw-radio::after {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-.tw-mode-title {
-  font-size: 13.5px;
-  font-weight: 500;
 }
 .tw-form :deep(.ant-form-item) {
   margin-bottom: 14px;
@@ -1013,73 +938,10 @@ async function createTask(autoStart: boolean) {
   color: var(--muted);
   line-height: 1.3;
 }
-.tw-check-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.tw-check-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-.tw-check-icon {
-  width: 34px;
-  height: 34px;
-  flex: none;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  display: grid;
-  place-items: center;
-}
-.tw-check-content {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.tw-check-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.4;
-}
-.tw-check-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-.tw-check-reset {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-  opacity: 0.9;
-}
-.tw-dev-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.tw-dev-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
+.tw-note { font-size: 12px; line-height: 1.5; color: var(--warn); overflow-wrap: anywhere; }
+.tw-review { display: grid; gap: 8px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.tw-review summary { cursor: pointer; color: var(--accent-text); }
+.tw-review + .tw-review { padding-top: 16px; border-top: 1px solid var(--line); }
 .tw-confirm-row {
   display: flex;
   align-items: center;
@@ -1115,7 +977,6 @@ async function createTask(autoStart: boolean) {
   font-size: 12.5px;
 }
 @media (max-width: 640px) {
-  .tw-mode-grid,
   .tw-row-2,
   .tw-row-3,
   .tw-dev-grid {

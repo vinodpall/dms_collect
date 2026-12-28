@@ -4,6 +4,8 @@ export type EpisodeSource = 'vr' | 'umi' | 'video' | 'lerobot' | (string & {})
 export type EpisodeVerdict = 'ok' | 'warn' | 'fail' | null
 
 export interface EpisodeListItem {
+  batch_code?: string | null
+  batch_id?: number | string | null
   id: number
   file_name: string
   source: EpisodeSource
@@ -84,7 +86,6 @@ export interface EpisodeDetail extends EpisodeListItem {
   verify_detail?: Record<string, any> | null
   session_id?: number | string | null
   seq_in_session?: number | null
-  batch_id?: number | string | null
   storage_tier?: string | null
   preview: EpisodePreview | null
 }
@@ -196,6 +197,8 @@ export interface ImportSummary {
 }
 
 export interface ImportJobListItem {
+  batch_code?: string | null
+  batch_id?: number | string | null
   id: number
   kind: ImportKind
   origin?: ImportOrigin

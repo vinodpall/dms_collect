@@ -1,442 +1,207 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
-import StatusBadge from '@/components/StatusBadge.vue'
 import TeleopMonitorPanel from './TeleopMonitorPanel.vue'
-import {
-  ApiError,
-  teleopApi,
-  type CollectTaskItem,
-  type TeleopControlAction,
-  type TeleopMonitorOut,
-  type TeleopProcessItem,
-} from '@/api'
-import { useSession } from '@/stores/session'
+import { teleopApi, type TeleopControlAction, type TeleopProcessItem } from '@/api'
+import { useTasks, taskCountSummary } from '@/stores/tasks'
+import { useTaskControl } from '@/stores/taskControl'
 import { confirmDlg } from '@/composables/confirm'
-import { toast } from '@/composables/toast'
+import { useVisiblePoll } from './useVisiblePoll'
 
-const props = withDefaults(
-  defineProps<{
-    monitor: TeleopMonitorOut | null
-    processes?: TeleopProcessItem[]
-    runningTask: CollectTaskItem | null
-    compact?: boolean
-    showPreviewToggle?: boolean
-    hideTaskLink?: boolean
-  }>(),
-  {
-    processes: () => [],
-    compact: false,
-    showPreviewToggle: true,
-    hideTaskLink: false,
-  },
-)
+const emit = defineEmits<{ openTask: [id: number, records?: boolean] }>()
+const tasks = useTasks()
+const control = useTaskControl()
+const task = computed(() => tasks.runningTask)
+const counts = computed(() => task.value ? taskCountSummary(task.value) : null)
+const monitor = computed(() => control.monitor)
+const preview = ref(false)
+const devices = ref(false)
+const processes = ref<TeleopProcessItem[]>([])
+useVisiblePoll(() => preview.value ? 5000 : 0, async () => {
+  processes.value = await teleopApi.getProcesses()
+})
 
-const emit = defineEmits<{
-  refreshMonitor: []
-  controlled: []
-  openTask: [id: number]
-}>()
+const elapsed = ref(0)
+watch(() => control.busySince, (start, _, cleanup) => {
+  if (!start) return
+  const tick = () => { elapsed.value = Math.floor((Date.now() - start) / 1000) }
+  tick()
+  const timer = setInterval(tick, 1000)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
 
-const session = useSession()
-const hasPerm = computed(() => session.can('tasks'))
-const controlEnabled = computed(() => props.monitor?.control_enabled === true)
-const canControl = computed(() => hasPerm.value && controlEnabled.value)
-const online = computed(() => Boolean(props.monitor?.online))
-const gatewayOk = computed(() => props.monitor?.gateway_ok !== false)
-const paused = computed(() => Boolean(props.monitor?.paused || props.monitor?.loop_state === 'PAUSED'))
-const recording = computed(() => Boolean(props.monitor?.recording))
+const labels: Record<TeleopControlAction, string> = {
+  start_runtime: '启动控制程序', stop_runtime: '停止控制程序', kill_runtime: '强制停止',
+  start_vr: '启动 VR', stop_vr: '停止 VR', pause: '暂停控制环',
+  teleop_start: '准备操作', capture_start: '开始录制', capture_stop: '停止录制',
+}
+const primary = computed(() => {
+  const options: TeleopControlAction[] = ['capture_stop', 'start_runtime', 'teleop_start', 'capture_start']
+  return options.find(a => (task.value || a === 'capture_stop') && control.allowed(a))
+})
+const warning = computed(() => {
+  if (control.uncertain) return `${control.uncertain}，执行结果待核对`
+  if (control.stale) return '状态更新失败，暂时无法确认当前任务和设备状态'
+  if (monitor.value?.gateway_ok === false) return '消息网关异常，设备状态未知'
+  if (control.ownerChanged) return '运行任务已变化，请核对本次录制归属'
+  if (control.overdue) return '尚未找到本次录制结果，请核对录制记录和现场状态'
+  return monitor.value?.error
+})
+const needsCheck = computed(() => control.stale || control.uncertain || monitor.value?.gateway_ok === false)
+const previewStatus = computed(() => {
+  const m = monitor.value
+  if (!m || control.unavailable || control.moving) return null
+  // 共用预览组件在旧接口下有枚举回退，任务页只显示服务端给出的名称。
+  return { ...m, session_state: null, loop_state: null }
+})
 
-const busyAction = ref<TeleopControlAction | null>(null)
-const uncertainWarning = ref('')
-const previewOpen = ref(false)
-const recheckTimers: ReturnType<typeof setTimeout>[] = []
-
-function clearRecheckTimers() {
-  while (recheckTimers.length) {
-    const t = recheckTimers.pop()
-    if (t) clearTimeout(t)
-  }
+const confirmations: Partial<Record<TeleopControlAction, [string, string, string]>> = {
+  teleop_start: ['确认准备操作？', '机械臂将连接并回零，期间会移动。请确认人员已离开运动范围，现场可以安全启动。最长约 80 秒。', '确认并回零'],
+  stop_runtime: ['停止控制程序？', '请确认机械臂已安全就位。停止后将退出遥操作。', '停止程序'],
+  kill_runtime: ['确认正常停止无响应？', '强制停止将中断控制程序，未保存的数据可能丢失。请核对现场状态。', '确认强制停止'],
+  stop_vr: ['停止 VR 与语音？', '头显和语音触发将不可用。', '停止 VR'],
+  pause: ['暂停控制环？', '暂停后无法开始录制，需在现场恢复。', '暂停控制环'],
 }
 
-onBeforeUnmount(() => {
-  clearRecheckTimers()
-})
-
-const disabledReason = computed(() => {
-  if (!hasPerm.value) return '当前角色没有操作权限（需要 tasks:operate）'
-  if (!props.monitor) return '正在获取遥操作状态…'
-  if (!controlEnabled.value) return '当前环境未开放平台遥操作控制'
-  return ''
-})
-
-const readonlyHint = computed(() => {
-  if (!hasPerm.value) return '当前仅支持查看'
-  if (props.monitor && !controlEnabled.value) return '未开放远程控制'
-  return ''
-})
-
-const canStartCapture = computed(() =>
-  canControl.value && online.value && !recording.value && Boolean(props.runningTask) && !busyAction.value,
-)
-const startCaptureTip = computed(() => {
-  if (!canControl.value) return disabledReason.value
-  if (!online.value) return '控制程序当前不在线'
-  if (recording.value) return '当前已在录制中'
-  if (!props.runningTask) return '请先将目标采集任务启动为「采集中」'
-  return '开始录制（将自动归属到当前采集中的任务）'
-})
-
-const killRuntimeTip = computed(() => {
-  if (recording.value) return '当前正在录制中，强制终止可能导致未落盘数据丢失；仅在程序卡死时使用'
-  return '仅在「停止控制程序」无响应或程序卡死时使用'
-})
-
-const processActionBusy = computed(() =>
-  busyAction.value === 'start_runtime' ||
-  busyAction.value === 'stop_runtime' ||
-  busyAction.value === 'kill_runtime' ||
-  busyAction.value === 'start_vr' ||
-  busyAction.value === 'stop_vr',
-)
-
-function handleProcessMenu(info: { key: string | number }) {
-  const key = String(info.key) as TeleopControlAction
-  if (key === 'start_runtime') {
-    runAction('start_runtime')
-  } else if (key === 'start_vr') {
-    runAction('start_vr')
-  } else if (key === 'stop_runtime') {
-    if (recording.value) return
-    runAction('stop_runtime', {
-      confirmTitle: '停止遥操作控制程序？',
-      confirmMsg: '停止后控制程序将离线，请确保机械臂已安全就位。',
-    })
-  } else if (key === 'stop_vr') {
-    if (recording.value) return
-    runAction('stop_vr', {
-      confirmTitle: '停止 VR 与语音服务？',
-      confirmMsg: '停止后现场头显和语音触发将不可用。',
-    })
-  } else if (key === 'kill_runtime') {
-    runAction('kill_runtime', {
-      confirmTitle: '强制终止控制程序？',
-      confirmMsg: recording.value
-        ? '当前正处于录制状态，强制终止可能导致未落盘数据丢失！仅建议在「停止控制程序」无响应或程序卡死时使用。'
-        : '将直接强制结束遥操作控制程序进程，仅建议在正常停止无响应或程序卡死时使用，请确保机械臂处于安全位置。',
-      okText: '确认强制终止',
-    })
-  }
+let active = true
+onBeforeUnmount(() => { active = false })
+async function run(action: TeleopControlAction) {
+  if (!control.allowed(action) || control.checking) return
+  const expected = task.value?.id
+  const confirm = confirmations[action] ?? (action === 'capture_stop' && (!expected || control.ownerChanged)
+    ? ['停止现场录制？', '录制归属尚未确定，请核实现场录制后再停止。', '停止录制'] : null)
+  if (confirm && !await confirmDlg({ title: confirm[0], msg: confirm[1], ok: confirm[2], danger: action !== 'pause' })) return
+  if (!active || document.hidden || (action === 'capture_stop' && !confirm && control.ownerChanged)) return
+  devices.value = false
+  await control.send(action, expected)
 }
 
-async function runAction(
-  action: TeleopControlAction,
-  opts?: { confirmTitle?: string; confirmMsg?: string; okText?: string },
-) {
-  if (!canControl.value || busyAction.value) return
-  if (opts?.confirmTitle) {
-    const ok = await confirmDlg({
-      title: opts.confirmTitle,
-      msg: opts.confirmMsg || '请确认现场设备处于安全状态后再继续。',
-      ok: opts.okText || '确认执行',
-      danger: action === 'stop_vr' || action === 'stop_runtime' || action === 'kill_runtime',
-    })
-    if (!ok) return
-  }
-
-  busyAction.value = action
-  uncertainWarning.value = ''
-  try {
-    const res = await teleopApi.control(action)
-    const msg = res?.message || `${res?.label || action} 已执行`
-    toast(msg)
-    emit('refreshMonitor')
-    emit('controlled')
-  } catch (err: any) {
-    const code = err instanceof ApiError ? err.code : -1
-    if (code === 40901) {
-      toast(err?.message || '当前状态不允许执行该操作', { type: 'warn' })
-      emit('refreshMonitor')
-    } else if (code === 50201) {
-      uncertainWarning.value =
-        '指令未收到控制程序回应（可能已执行也可能未执行），请先观察实时设备状态确认结果，切勿盲目重试。'
-      toast('指令超时未收到回应，不确定是否已执行，请核对实时状态', { type: 'warn' })
-      clearRecheckTimers()
-      emit('refreshMonitor')
-      recheckTimers.push(setTimeout(() => emit('refreshMonitor'), 1500))
-      recheckTimers.push(setTimeout(() => emit('refreshMonitor'), 3500))
-    } else if (code === 50202) {
-      toast('控制程序不在线，无法执行指令', { type: 'crit' })
-      emit('refreshMonitor')
-    } else if (code === 50203) {
-      toast(err?.message || '遥操作指令执行失败', { type: 'crit' })
-      emit('refreshMonitor')
-    } else {
-      toast(err?.message || '遥操作控制请求失败', { type: 'crit' })
-    }
-  } finally {
-    busyAction.value = null
-  }
+async function verifyMissing() {
+  await control.recheck()
+  if (!control.overdue || control.unavailable) return
+  if (await confirmDlg({
+    title: '已在现场确认保存结束？',
+    msg: '平台仍未核对到新增记录。请先核查现场文件。解除等待不会增加已录条数，也不会重新发送停止指令。',
+    ok: '已核实，解除等待',
+  })) control.acknowledgeMissing()
 }
 </script>
 
 <template>
-  <div class="tctrl-card" :class="{ compact }">
+  <section class="card tctrl-card" aria-label="当前任务">
     <div class="tctrl-bar">
-      <!-- 左侧：标题 + 核心状态 + 可选归属任务 -->
-      <div class="tctrl-left">
-        <span class="tctrl-title">遥操作控制</span>
-        <StatusBadge v-if="monitor && !gatewayOk" kind="warn" text="消息网关异常" />
-        <StatusBadge v-else :kind="online ? 'good' : ''" :text="online ? '控制程序在线' : '控制程序离线'" />
-        <span v-if="online && recording" class="tctrl-rec-pill">
-          <i class="tctrl-rec-dot" />
-          {{ monitor?.capture_label || '录制中' }}
-        </span>
-        <a-tooltip
-          v-else-if="online && paused"
-          :title="monitor?.session_label ? `会话：${monitor.session_label}（控制环已暂停）` : '控制环处于暂停态'"
-        >
-          <StatusBadge kind="warn" text="已暂停" />
-        </a-tooltip>
-        <StatusBadge
-          v-else-if="online && monitor?.session_label"
-          kind="info"
-          :text="monitor.session_label"
-        />
-
-        <template v-if="!hideTaskLink && runningTask">
-          <span class="tctrl-sep" aria-hidden="true" />
-          <a class="tctrl-task-link" @click="emit('openTask', runningTask.id)">
-            <span class="mono">{{ runningTask.code || `#${runningTask.id}` }}</span>
-            <span>{{ runningTask.name }}</span>
-          </a>
-        </template>
+      <div class="identity">
+        <div class="tk-caption">
+          <span>{{ task ? '当前任务' : control.recording ? '现场录制' : '当前任务' }}</span>
+          <span v-if="task" class="mono">{{ task.code || '#' + task.id }}</span>
+        </div>
+        <button v-if="task" class="task-name cell-ellipsis" :title="task.name" @click="emit('openTask', task.id)">{{ task.name }}</button>
+        <b v-else class="idle">{{ control.unavailable ? '等待状态更新' : control.recording ? '录制归属待核对' : '暂无运行任务' }}</b>
       </div>
-
-      <!-- 右侧：状态感知主操作 + 进程控制下拉 + 画面切换 -->
-      <div class="tctrl-right">
-        <a-tooltip v-if="readonlyHint" :title="disabledReason">
-          <span class="tctrl-ro-hint">{{ readonlyHint }}</span>
-        </a-tooltip>
-
-        <template v-if="online && recording">
-          <a-button
-            size="small"
-            type="primary"
-            danger
-            :loading="busyAction === 'capture_stop'"
-            :disabled="!canControl || !!busyAction"
-            :title="disabledReason || undefined"
-            @click="runAction('capture_stop')"
-          >
-            <AppIcon name="stop" size="sm" />停止录制
-          </a-button>
-        </template>
-        <template v-else-if="online">
-          <a-button
-            v-if="!paused"
-            size="small"
-            :loading="busyAction === 'pause'"
-            :disabled="!canControl || !!busyAction"
-            :title="disabledReason || undefined"
-            @click="runAction('pause')"
-          >
-            <AppIcon name="pause" size="sm" />暂停
-          </a-button>
-          <a-tooltip :title="startCaptureTip">
-            <a-button
-              size="small"
-              type="primary"
-              :loading="busyAction === 'capture_start'"
-              :disabled="!canStartCapture"
-              @click="runAction('capture_start')"
-            >
-              <AppIcon name="play" size="sm" />开始录制
-            </a-button>
-          </a-tooltip>
-        </template>
-        <template v-else>
-          <a-tooltip :title="disabledReason || undefined">
-            <a-button
-              size="small"
-              type="primary"
-              :loading="busyAction === 'start_runtime'"
-              :disabled="!canControl || !!busyAction"
-              @click="runAction('start_runtime')"
-            >
-              <AppIcon name="play" size="sm" />启动控制程序
-            </a-button>
-          </a-tooltip>
-        </template>
-
-        <a-dropdown
-          :trigger="['click']"
-          placement="bottomRight"
-          :disabled="!canControl || !!busyAction"
-        >
-          <a-button
-            size="small"
-            :loading="processActionBusy && !( !online && busyAction === 'start_runtime' )"
-            :disabled="!canControl || !!busyAction"
-            :title="disabledReason || undefined"
-          >
-            进程控制<AppIcon name="down" size="sm" />
-          </a-button>
-          <template #overlay>
-            <a-menu @click="handleProcessMenu">
-              <a-menu-item key="start_runtime">启动控制程序</a-menu-item>
-              <a-menu-item key="start_vr">启动 VR / 语音</a-menu-item>
-              <a-menu-divider />
-              <a-menu-item key="stop_runtime" danger :disabled="recording">
-                停止控制程序
-              </a-menu-item>
-              <a-menu-item key="stop_vr" danger :disabled="recording">
-                停止 VR / 语音
-              </a-menu-item>
-              <a-menu-divider />
-              <a-menu-item key="kill_runtime" danger :title="killRuntimeTip">
-                强制终止控制程序
-              </a-menu-item>
-            </a-menu>
-          </template>
-        </a-dropdown>
-
-        <a-button
-          v-if="showPreviewToggle"
-          size="small"
-          type="text"
-          @click="previewOpen = !previewOpen"
-        >
-          <AppIcon :name="previewOpen ? 'up' : 'eye'" size="sm" />
-          {{ previewOpen ? '收起画面' : '实时画面' }}
+      <div v-if="task && counts" class="counts">
+        <div class="row between">
+          <span class="num"><b>{{ counts.recorded }}</b><span v-if="counts.target"> / {{ counts.target }}</span> 条</span>
+          <a-button type="link" size="small" @click="emit('openTask', task.id, true)">录制记录<AppIcon name="right" size="sm" /></a-button>
+        </div>
+        <div v-if="counts.target" class="meter"><i :style="{ width: Math.min(100, counts.recorded * 100 / counts.target) + '%' }" /></div>
+      </div>
+      <div class="actions">
+        <a-button type="text" :aria-expanded="preview" @click="preview = !preview">
+          <AppIcon :name="preview ? 'up' : 'eye'" size="sm" />{{ preview ? '收起预览' : '预览' }}
         </a-button>
+        <a-button @click="devices = true"><AppIcon name="settings" size="sm" />设备操作</a-button>
+        <div class="main-act" aria-live="polite">
+          <a-button v-if="needsCheck" :disabled="control.checking" @click="control.recheck()">核对状态</a-button>
+          <a-button v-else-if="control.moving" loading disabled>回零中 {{ elapsed }} s</a-button>
+          <a-button v-else-if="control.pending" loading disabled>{{ labels[control.pending] }}中</a-button>
+          <a-button v-else-if="control.overdue && control.canOperate" @click="verifyMissing">核对保存</a-button>
+          <a-button v-else-if="control.saving" loading disabled>保存中</a-button>
+          <span v-else-if="!control.canOperate" class="muted">{{ control.recording ? '录制中 · 只读' : '仅查看' }}</span>
+          <a-button v-else-if="primary" :danger="primary === 'capture_stop'" type="primary"
+            :loading="control.checking" @click="run(primary)">
+            <AppIcon :name="primary === 'capture_stop' ? 'stop' : primary === 'teleop_start' ? 'robot' : 'play'" size="sm" />
+            {{ labels[primary] }}
+          </a-button>
+          <span v-else-if="monitor?.paused" class="muted">控制环已暂停，请现场恢复</span>
+          <span v-else-if="task && !control.transitioning" class="muted">{{ control.recording ? '等待录制状态更新' : '等待现场准备' }}</span>
+        </div>
       </div>
     </div>
-
-    <a-alert
-      v-if="monitor && !gatewayOk"
-      type="warning"
-      show-icon
-      message="平台消息网关异常，暂无法确认控制程序状态，控制指令可能无法送达"
-    />
-
-    <a-alert
-      v-if="uncertainWarning"
-      type="warning"
-      show-icon
-      closable
-      :message="uncertainWarning"
-      @close="uncertainWarning = ''"
-    />
-
-    <div v-if="busyAction" class="tctrl-busy muted">
-      正在下发指令，等待设备回应（最多 8 秒）…
+    <div v-if="warning" class="warning" role="alert"><AppIcon name="alert" size="sm" />{{ warning }}</div>
+    <div v-if="preview" class="preview">
+      <TeleopMonitorPanel v-if="previewStatus" :monitor="previewStatus" :processes="processes" compact />
+      <span v-else class="muted">{{ control.moving ? '回零完成后恢复预览' : '预览暂不可用' }}</span>
     </div>
+  </section>
 
-    <div v-if="showPreviewToggle && previewOpen" class="tctrl-preview">
-      <TeleopMonitorPanel :monitor="monitor" :processes="processes" :compact="compact" :stream-active="previewOpen" />
+  <a-modal v-model:open="devices" title="设备操作" :footer="null" :width="480" centered>
+    <div class="device-row">
+      <div>控制程序<small>{{ control.unavailable ? '状态未知' : control.moving ? '正在回零' : monitor?.online ? '在线' : '离线' }}</small></div>
+      <a-button v-if="monitor?.online || control.moving" :disabled="!control.allowed('stop_runtime')" @click="run('stop_runtime')">停止控制程序</a-button>
+      <a-button v-else :disabled="!control.allowed('start_runtime')" @click="run('start_runtime')">启动控制程序</a-button>
     </div>
-  </div>
+    <div class="device-row">
+      <div>遥操作<small>{{ control.unavailable ? '—' : monitor?.session_label || '—' }}</small></div>
+      <a-button :disabled="!control.allowed('pause')" @click="run('pause')">暂停控制环</a-button>
+    </div>
+    <div class="device-row">
+      <div>VR 与语音<small v-if="monitor?.online">停止控制程序后可操作</small></div>
+      <div class="row" style="gap:8px">
+        <a-button :disabled="!control.allowed('start_vr')" @click="run('start_vr')">启动 VR</a-button>
+        <a-button :disabled="!control.allowed('stop_vr')" @click="run('stop_vr')">停止 VR</a-button>
+      </div>
+    </div>
+    <details v-if="control.canOperate" class="emergency">
+      <summary>异常处理</summary>
+      <div class="device-row"><small>仅在正常停止无响应时可用</small>
+        <a-button danger :disabled="!control.allowed('kill_runtime')" @click="run('kill_runtime')">强制停止</a-button>
+      </div>
+    </details>
+  </a-modal>
 </template>
 
 <style scoped>
-.tctrl-card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-  padding: 11px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.tctrl-card { padding: 16px 20px; }
+.tctrl-bar, .actions, .device-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tctrl-bar { gap: 16px 28px; }
+.identity { flex: 1 1 190px; min-width: 0; }
+.tk-caption, .counts, .main-act, .device-row small { color: var(--muted); font-size: 13px; }
+.tk-caption { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }
+.task-name, .idle { font: inherit; font-size: 17px; color: var(--title); font-weight: 600; }
+.task-name { border: none; background: transparent; text-align: left; padding: 0; cursor: pointer; }
+.task-name:hover { color: var(--accent-text); }
+.counts { flex: 1 1 170px; max-width: 248px; min-width: 0; }
+.counts b { color: var(--title); font-size: 18px; }
+.counts .row { align-items: center; gap: 6px; }
+.counts .ant-btn { padding: 0; font-size: 12px; }
+.meter { margin-top: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; height: 4px; }
+.meter i { display: block; height: 100%; background: var(--accent); }
+.actions { margin-left: auto; gap: 8px; }
+.main-act:empty { display: none; }
+.main-act .ant-btn { min-width: 112px; }
+.warning { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--warn); }
+.preview { margin-top: 16px; }
+.device-row { justify-content: space-between; padding-block: 15px; border-bottom: 1px solid var(--line); }
+.device-row small { display: block; margin-top: 4px; }
+.emergency { margin-top: 14px; font-size: 13px; color: var(--muted); }
+.emergency summary { cursor: pointer; }
+@media (min-width: 992px) and (max-width: 1199px) {
+  .tctrl-card { padding: 14px; }
+  .tctrl-bar { gap: 14px; }
+  .identity { flex-basis: 155px; }
+  .counts { flex-basis: 150px; }
+  .actions { gap: 6px; }
+  .actions .ant-btn { padding-inline: 10px; }
 }
-.tctrl-card.compact {
-  border-radius: 8px;
-  background: var(--surface-2);
-  box-shadow: none;
-  padding: 10px 14px;
+@media (max-width: 991px) {
+  .counts { max-width: none; }
+  .actions { width: 100%; }
+  .main-act { margin-left: auto; }
 }
-.tctrl-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.tctrl-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.tctrl-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--title);
-  white-space: nowrap;
-}
-.tctrl-sep {
-  width: 1px;
-  height: 14px;
-  background: var(--line-strong);
-  flex: none;
-}
-.tctrl-task-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--accent-text);
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tctrl-task-link:hover {
-  color: var(--accent-hover);
-}
-.tctrl-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-left: auto;
-}
-.tctrl-ro-hint {
-  font-size: 12px;
-  color: var(--muted);
-  cursor: help;
-}
-.tctrl-rec-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 11px;
-  background: var(--crit-soft);
-  color: var(--crit);
-  font-size: 12px;
-  font-weight: 600;
-}
-.tctrl-rec-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--crit-solid);
-  animation: tctrl-pulse 1.5s infinite;
-}
-@keyframes tctrl-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.55); }
-  70% { box-shadow: 0 0 0 6px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-.tctrl-busy {
-  font-size: 12px;
-}
-.tctrl-preview {
-  padding-top: 10px;
-  border-top: 1px solid var(--row-line);
+@media (max-width: 560px) {
+  .tctrl-card { padding: 12px; }
+  .actions { gap: 4px; }
+  .actions .ant-btn { padding-inline: 8px; }
+  .main-act .ant-btn { min-width: auto; }
 }
 </style>

@@ -7,7 +7,6 @@ import {
   ApiError,
   DirectUploadError,
   importsApi,
-  subscribeTeleopRecorded,
   uploadFileDirect,
   type DatasetOption,
   type ImportJobDetail,
@@ -15,6 +14,7 @@ import {
   type LocalRecordingItem,
   type LocalRecordingsResult,
 } from '@/api'
+import { useVisiblePoll } from './useVisiblePoll'
 import { useDict } from '@/stores/dict'
 import { useSession } from '@/stores/session'
 import { confirmDlg } from '@/composables/confirm'
@@ -86,10 +86,10 @@ const abandoning = ref(false)
 const keepWarn = ref(true)
 const errorBanner = ref('')
 
-let pollTimer: ReturnType<typeof setInterval> | null = null
-let vioPollTimer: ReturnType<typeof setInterval> | null = null
 let uploadAbort: AbortController | null = null
-let wsUnsub: (() => void) | null = null
+let localVersion = 0
+let jobVersion = 0
+let datasetVersion = 0
 
 const MAX_FILES = 2000
 const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024 // 5 GB
@@ -177,75 +177,28 @@ function fmtElapsed(iso: string | null | undefined): string {
   return m > 0 ? `${m}分${s}秒` : `${s}秒`
 }
 
-function stopVioPolling() {
-  if (vioPollTimer) {
-    clearInterval(vioPollTimer)
-    vioPollTimer = null
-  }
-}
+// 目录页只在等待遥操作录制或位姿解算时轮询，进入导入作业后切换为作业轮询。
+useVisiblePoll(() => {
+  if (!props.open || props.jobId || job.value || jobLoading.value || mode.value !== 'umi_server') return 0
+  const solving = localRec.value?.items?.some(r => r.state === 'solving' || r.state === 'copying')
+  return isTeleopLocal.value || solving ? 4000 : 0
+}, () => fetchLocalRecordings(true), false)
 
-function stopWs() {
-  if (wsUnsub) {
-    wsUnsub()
-    wsUnsub = null
-  }
-}
-
-function syncWsSubscription() {
-  if (props.open && !job.value && isTeleopLocal.value) {
-    if (!wsUnsub) {
-      wsUnsub = subscribeTeleopRecorded((ev) => {
-        toast(`收到新遥操作录制：${ev.dir}`)
-        fetchLocalRecordings(true)
-      })
-    }
-  } else {
-    stopWs()
-  }
-}
-
-function syncVioPolling() {
-  const hasSolving = !isTeleopLocal.value && (localRec.value?.items ?? []).some((i) => i.state === 'solving')
-  if (props.open && !job.value && mode.value === 'umi_server' && hasSolving) {
-    if (!vioPollTimer) {
-      vioPollTimer = setInterval(() => {
-        fetchLocalRecordings(true)
-      }, 4000)
-    }
-  } else {
-    stopVioPolling()
-  }
-}
-
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-  stopVioPolling()
-  stopWs()
-}
-
-function startPolling(id: number) {
-  stopPolling()
-  pollTimer = setInterval(async () => {
-    try {
-      const latest = await importsApi.get(id)
-      job.value = latest
-      if (latest.status !== 'validating') {
-        stopPolling()
-        emit('changed')
-      }
-    } catch {
-      /* 下轮重试 */
-    }
-  }, 2000)
-}
+useVisiblePoll(() => props.open && job.value?.status === 'validating' && !abandoning.value ? 2000 : 0, async () => {
+  const current = job.value
+  if (!current) return
+  const latest = await importsApi.get(current.id)
+  if (!props.open || job.value !== current || abandoning.value) return
+  job.value = latest
+  if (latest.status !== 'validating') emit('changed')
+}, false)
 
 async function fetchDatasetOptions() {
+  const version = ++datasetVersion
   datasetLoading.value = true
   try {
     const opts = await importsApi.getDatasetOptions(sceneId.value ? { scene_id: sceneId.value } : undefined)
+    if (version !== datasetVersion || !props.open) return
     datasetOpts.value = Array.isArray(opts) ? opts : []
     if (datasetOpts.value.length === 0) {
       datasetId.value = undefined
@@ -258,26 +211,29 @@ async function fetchDatasetOptions() {
       }
     }
   } catch {
+    if (version !== datasetVersion) return
     datasetOpts.value = []
     datasetId.value = undefined
   } finally {
-    datasetLoading.value = false
+    if (version === datasetVersion) datasetLoading.value = false
   }
 }
 
 async function fetchLocalRecordings(silent = false) {
+  if (!props.open || job.value || (silent && localRecLoading.value)) return
+  const version = ++localVersion
   if (!silent) localRecLoading.value = true
   try {
     const res = await importsApi.getLocalRecordings({ kind: localKind.value })
+    if (!props.open || job.value || version !== localVersion) return
+    if (!Array.isArray(res?.items)) throw new Error('服务器未返回有效的录制目录')
     localRec.value = res
     const readySet = new Set(res.items.filter(canPickRecording).map((i) => i.dir))
     selectedDirs.value = selectedDirs.value.filter((d) => readySet.has(d))
-    syncVioPolling()
-    syncWsSubscription()
   } catch (err: any) {
-    if (!silent) toast(err?.message || '获取服务器目录录制失败', { type: 'warn' })
+    if (!silent && version === localVersion && props.open) toast(err?.message || '获取服务器目录录制失败', { type: 'warn' })
   } finally {
-    if (!silent) localRecLoading.value = false
+    if (version === localVersion) localRecLoading.value = false
   }
 }
 
@@ -286,8 +242,7 @@ function switchLocalKind(nextKind: 'umi' | 'teleop') {
   localKind.value = nextKind
   selectedDirs.value = []
   errorBanner.value = ''
-  stopVioPolling()
-  syncWsSubscription()
+  localRec.value = null
   fetchLocalRecordings()
 }
 
@@ -341,30 +296,32 @@ async function cancelVio(dirs: string[]) {
 }
 
 async function loadJob(id: number) {
-  stopPolling()
+  const version = ++jobVersion
   jobLoading.value = true
   errorBanner.value = ''
   try {
     const data = await importsApi.get(id)
+    if (!props.open || version !== jobVersion) return
     job.value = data
     keepWarn.value = true
-    if (data.status === 'validating') {
-      startPolling(data.id)
-    }
   } catch (err: any) {
-    errorBanner.value = err?.message || '获取导入任务详情失败'
+    if (version === jobVersion) errorBanner.value = err?.message || '获取导入任务详情失败'
   } finally {
-    jobLoading.value = false
+    if (version === jobVersion) jobLoading.value = false
   }
 }
 
 function resetCreateState() {
-  stopPolling()
+  localVersion++
+  jobVersion++
+  datasetVersion++
   uploadAbort?.abort()
   uploadAbort = null
   job.value = null
   pickedFiles.value = []
   skippedFiles.value = []
+  localRec.value = null
+  localRecLoading.value = false
   selectedDirs.value = []
   datasetName.value = ''
   datasetMode.value = 'existing'
@@ -376,16 +333,20 @@ function resetCreateState() {
 }
 
 watch(
-  () => props.open,
-  async (open) => {
+  [() => props.open, () => props.jobId],
+  async ([open]) => {
     if (!open) {
-      stopPolling()
+      jobVersion++
+      localVersion++
+      datasetVersion++
       uploadAbort?.abort()
       return
     }
     if (!dict.scenes.length) {
       await dict.fetchAll()
     }
+    if (!props.open) return
+    jobLoading.value = false
     if (props.jobId) {
       resetCreateState()
       await loadJob(props.jobId)
@@ -393,14 +354,12 @@ watch(
     }
     resetCreateState()
     localKind.value = props.defaultKind ?? 'umi'
+    const previousScene = sceneId.value
     if (!sceneId.value || !dict.scenes.some((s) => s.id === sceneId.value)) {
       sceneId.value = dict.scenes[0]?.id
     }
-    if (mode.value === 'umi_server') {
-      await Promise.all([fetchDatasetOptions(), fetchLocalRecordings()])
-    } else {
-      await fetchDatasetOptions()
-    }
+    if (previousScene === sceneId.value) void fetchDatasetOptions()
+    if (mode.value === 'umi_server') void fetchLocalRecordings()
   },
   { immediate: true },
 )
@@ -412,7 +371,9 @@ watch(sceneId, () => {
 })
 
 onBeforeUnmount(() => {
-  stopPolling()
+  localVersion++
+  jobVersion++
+  datasetVersion++
   uploadAbort?.abort()
 })
 
@@ -540,9 +501,6 @@ async function triggerValidate(jobIdVal: number) {
     const res = await importsApi.validate(jobIdVal)
     job.value = res
     emit('changed')
-    if (res.status === 'validating') {
-      startPolling(res.id)
-    }
   } catch (err: any) {
     if (err instanceof ApiError && err.code === 40901 && Array.isArray(err.data?.missing)) {
       const missing: string[] = err.data.missing
@@ -628,9 +586,6 @@ async function submitCreate() {
       job.value = created
       emit('changed')
       toast('已提交服务器目录导入，正在后台校验与转码')
-      if (created.status === 'validating') {
-        startPolling(created.id)
-      }
       return
     }
 
@@ -711,7 +666,6 @@ async function doAbandon() {
   if (!ok) return
   abandoning.value = true
   uploadAbort?.abort()
-  stopPolling()
   errorBanner.value = ''
   try {
     const res = await importsApi.abandon(job.value.id)
@@ -1081,10 +1035,10 @@ const itemCols = [
 
         <div class="imp-footer">
           <span v-if="canCreate && mode === 'umi_server'" class="muted" style="font-size:12px">
-            已就绪 · 勾选 {{ selectedDirs.length }} 条{{ isTeleopLocal ? '遥操作' : '' }}录制{{ isTeleopLocal ? '（导入时自动执行采集质检）' : '（校验含六路视频转码，无需浏览器上传）' }}
+            已选 {{ selectedDirs.length }} 条 · {{ isTeleopLocal ? '自动质检' : '含六路视频转码' }}
           </span>
           <span v-else-if="canCreate" class="muted" style="font-size:12px">
-            已就绪 · 上传完成后请前往「服务器目录导入」继续后续导入
+            上传后请从服务器目录导入
           </span>
           <span v-else />
           <div class="row" style="gap:8px">
@@ -1100,6 +1054,7 @@ const itemCols = [
       <template v-else>
         <!-- 顶部基础信息 -->
         <div class="imp-job-meta">
+          <div v-if="job.batch_code || job.batch_id"><span class="muted">批次</span><b class="mono">{{ job.batch_code || job.batch_id }}</b></div>
           <div><span class="muted">文件数</span><b class="mono">{{ job.file_count }}</b></div>
           <div><span class="muted">总大小</span><b class="mono">{{ fmtBytes(job.size_bytes) }}</b></div>
           <div><span class="muted">来源</span><b>{{ job.kind === 'teleop' ? '遥操作目录' : (job.origin === 'server' ? '服务器目录' : '浏览器上传') }}</b></div>
@@ -1171,7 +1126,7 @@ const itemCols = [
         <!-- validating：后台轮询校验中 -->
         <div v-else-if="job.status === 'validating'" class="imp-stage-card">
           <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <b>正在后台校验与转码（每 2 秒自动更新）</b>
+            <b>正在校验与转码</b>
             <span class="mono" style="color:var(--accent-text)">{{ job.progress }}%</span>
           </div>
           <a-progress :percent="job.progress" status="active" />
@@ -1180,7 +1135,7 @@ const itemCols = [
           </div>
           <div class="imp-footer" style="margin-top:14px">
             <a-button danger :loading="abandoning" :disabled="!mayOperate" @click="doAbandon">放弃导入</a-button>
-            <a-button @click="emit('close')">后台运行，稍后在“导入记录”查看</a-button>
+            <a-button @click="emit('close')">在后台继续</a-button>
           </div>
         </div>
 
@@ -1503,15 +1458,12 @@ const itemCols = [
 }
 .imp-job-meta {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
 }
 .imp-job-meta > div {
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 12px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 3px;

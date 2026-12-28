@@ -4,13 +4,14 @@ import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { tasksApi, type CollectTaskItem, type TaskRecordingItem } from '@/api'
+import { useVisiblePoll } from './useVisiblePoll'
+import { useTasks } from '@/stores/tasks'
 import { useSession } from '@/stores/session'
 import { toast } from '@/composables/toast'
 
 const props = defineProps<{
   open: boolean
   defaultTaskId?: number | null
-  tasks: CollectTaskItem[]
 }>()
 
 const emit = defineEmits<{
@@ -23,14 +24,37 @@ const session = useSession()
 const mayOperate = computed(() => session.can('tasks'))
 
 const loading = ref(false)
-const items = ref<TaskRecordingItem[]>([])
+const tasks = useTasks()
+const items = computed(() => tasks.unassigned)
+const options = ref<CollectTaskItem[]>([])
+const searching = ref(false)
+let searchVersion = 0
+async function searchTasks(keyword = '') {
+  const version = ++searchVersion
+  searching.value = true
+  try {
+    const page = await tasksApi.list({ keyword: keyword.trim() || undefined, page: 1, size: 50 })
+    if (version !== searchVersion || !props.open) return
+    const rows = page.items.slice()
+    const id = targetTaskId.value
+    if (id && !rows.some(t => t.id === id)) {
+      const selected = options.value.find(t => t.id === id) ?? await tasksApi.get(id)
+      rows.unshift(selected)
+    }
+    if (version === searchVersion) options.value = rows
+  } catch {
+    if (props.open && version === searchVersion) toast('获取目标任务失败', { type: 'warn' })
+  } finally {
+    if (version === searchVersion) searching.value = false
+  }
+}
 const selectedDirs = ref<string[]>([])
 const targetTaskId = ref<number | undefined>(undefined)
 const assigning = ref(false)
 const busyId = ref<number | null>(null)
 
 const taskOpts = computed(() =>
-  props.tasks.map((t) => ({
+  options.value.map((t) => ({
     value: t.id,
     label: `${t.code ? `${t.code} · ` : '#' + t.id + ' · '}${t.name}${t.status === 'running' ? '（采集中）' : ''}`,
   })),
@@ -39,35 +63,33 @@ const taskOpts = computed(() =>
 async function loadUnassigned() {
   loading.value = true
   try {
-    items.value = await tasksApi.getUnassignedRecordings()
-    const valid = new Set(items.value.map((r) => r.dir))
-    selectedDirs.value = selectedDirs.value.filter((d) => valid.has(d))
+    await tasks.fetchRecordings(null)
   } catch (err: any) {
-    items.value = []
     toast(err?.message || '加载未归属录制失败', { type: 'warn' })
   } finally {
     loading.value = false
   }
 }
 
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) return
-    selectedDirs.value = []
-    if (props.defaultTaskId != null) {
-      targetTaskId.value = props.defaultTaskId
-    } else {
-      const running = props.tasks.find((t) => t.status === 'running')
-      targetTaskId.value = running?.id ?? props.tasks[0]?.id
-    }
-    loadUnassigned()
-  },
-  { immediate: true },
-)
+const selectable = (rec: TaskRecordingItem) => rec.state === 'ready' && !rec.discarded
+watch(items, rows => {
+  const valid = new Set(rows.filter(selectable).map(r => r.dir))
+  selectedDirs.value = selectedDirs.value.filter(dir => valid.has(dir))
+})
+
+watch(() => props.open, open => {
+  if (!open) return
+  selectedDirs.value = []
+  targetTaskId.value = props.defaultTaskId ?? tasks.runningTask?.id
+  void searchTasks()
+  void loadUnassigned()
+}, { immediate: true })
+
+useVisiblePoll(() => props.open ? 5000 : 0, () => tasks.fetchRecordings(null), false)
 
 const rowSelection = computed(() => ({
   selectedRowKeys: selectedDirs.value,
+  getCheckboxProps: (r: TaskRecordingItem) => ({ disabled: !selectable(r) || assigning.value }),
   onChange: (keys: (string | number)[]) => {
     selectedDirs.value = keys.map(String)
   },
@@ -98,7 +120,6 @@ async function doAssign() {
     await tasksApi.assignRecordings(selectedDirs.value, targetTaskId.value)
     toast(`已将 ${selectedDirs.value.length} 条录制认领到任务 #${targetTaskId.value}`)
     selectedDirs.value = []
-    await loadUnassigned()
     emit('changed')
   } catch (err: any) {
     toast(err?.message || '认领录制失败', { type: 'crit' })
@@ -114,7 +135,6 @@ async function toggleDiscard(rec: TaskRecordingItem) {
   try {
     await tasksApi.discardRecording(rec.id, next)
     toast(next ? '已标为废品' : '已取消废品标记')
-    await loadUnassigned()
     emit('changed')
   } catch (err: any) {
     toast(err?.message || '更新废品标记失败', { type: 'crit' })
@@ -137,7 +157,7 @@ const cols = [
 <template>
   <a-drawer
     :open="open"
-    title="未归属录制（待认领）"
+    title="未归属录制"
     placement="right"
     :width="'min(860px, 94vw)'"
     destroy-on-close
@@ -148,9 +168,11 @@ const cols = [
         <span class="muted" style="font-size:12.5px">目标任务</span>
         <a-select
           v-model:value="targetTaskId"
-          style="width:280px"
+          style="width:min(280px,72vw)"
           show-search
-          option-filter-prop="label"
+          :loading="searching"
+          :filter-option="false"
+          @search="searchTasks"
           placeholder="选择要认领到的采集任务"
           :options="taskOpts"
         />
@@ -173,6 +195,7 @@ const cols = [
       row-key="dir"
       :loading="loading"
       :columns="cols"
+      :scroll="{ x: 824 }"
       :data-source="items"
       :row-selection="mayOperate ? rowSelection : undefined"
       :pagination="{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"

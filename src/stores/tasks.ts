@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { TASK_ST } from '@/constants'
 import { lsGet, lsSet } from '@/utils'
 import {
   getToken,
@@ -71,9 +72,9 @@ export interface TaskActionMeta {
 
 export const TASK_ACTION_META: Record<CollectTaskAction, TaskActionMeta> = {
   submit: { label: '提交任务', btnType: 'primary' },
-  start: { label: '开始采集', btnType: 'primary' },
+  start: { label: '启动任务', btnType: 'primary' },
   pause: { label: '暂停任务' },
-  resume: { label: '继续采集', btnType: 'primary' },
+  resume: { label: '恢复任务', btnType: 'primary' },
   complete: {
     label: '完成任务',
     confirmTitle: '确认完成该采集任务？',
@@ -86,6 +87,11 @@ export const TASK_ACTION_META: Record<CollectTaskAction, TaskActionMeta> = {
     confirmMsg: '取消后任务不再接收新录制数据，已有录制会保留（之后仍可重新开启）。',
   },
   reopen: { label: '重新开启', btnType: 'primary' },
+}
+
+// 任务运行与设备是否在录制是两个维度。
+export function taskStatusText(status: CollectTaskItem['status'], label?: string | null) {
+  return status === 'running' ? '运行中' : label || TASK_ST[status]?.[1] || status
 }
 
 export function taskCountSummary(t: CollectTaskItem): {
@@ -110,59 +116,63 @@ export const useTasks = defineStore('tasks', () => {
   const unassigned = ref<TaskRecordingItem[]>([])
   const unassignedLoading = ref(false)
 
-  async function fetchList(params?: CollectTaskListParams) {
-    if (!getToken()) return { items: [], total: 0, page: 1, size: 10, status_counts: {} }
-    loading.value = true
+  let listRequest: AbortController | undefined
+  let runningVersion = 0
+  let unassignedVersion = 0
+
+  async function fetchList(params: CollectTaskListParams, silent = false) {
+    if (!getToken()) return
+    // 筛选和翻页可取代后台刷新。分页结果不能决定当前录制归属。
+    if (silent && listRequest) return
+    listRequest?.abort()
+    const request = new AbortController()
+    listRequest = request
+    loading.value = !silent
     try {
-      const res = await tasksApi.list(params)
-      const list = Array.isArray(res?.items) ? res.items : []
-      items.value = list
-      total.value = res?.total ?? list.length
-      if (res?.status_counts && typeof res.status_counts === 'object') {
-        statusCounts.value = res.status_counts
-      }
-      const runningInList = list.find((t) => t.status === 'running')
-      if (runningInList) {
-        runningTask.value = runningInList
-      } else if (runningTask.value) {
-        const refreshed = list.find((t) => t.id === runningTask.value?.id)
-        if (refreshed && refreshed.status !== 'running') {
-          runningTask.value = null
-        }
-      }
-      return res
+      const res = await tasksApi.list(params, request.signal)
+      if (request !== listRequest) return
+      items.value = res.items ?? []
+      total.value = res.total ?? items.value.length
+      statusCounts.value = res.status_counts ?? {}
+    } catch (err) {
+      if (!request.signal.aborted) throw err
     } finally {
-      loading.value = false
+      if (listRequest === request) {
+        listRequest = undefined
+        loading.value = false
+      }
     }
   }
 
-  async function fetchRunningTask(): Promise<CollectTaskItem | null> {
-    if (!getToken()) {
-      runningTask.value = null
-      return null
-    }
-    try {
-      const res = await tasksApi.list({ status: 'running', page: 1, size: 1 })
-      const hit = Array.isArray(res?.items) ? res.items[0] || null : null
-      runningTask.value = hit
-      return hit
-    } catch {
-      return runningTask.value
-    }
+  async function fetchRunningTask() {
+    const version = ++runningVersion
+    const res = await tasksApi.list({ status: 'running', page: 1, size: 1 }, AbortSignal.timeout(8000))
+    if (version !== runningVersion) return
+    if (!Array.isArray(res?.items)) throw new Error('运行任务信息不可用')
+    runningTask.value = res.items.find((item) => item.status === 'running') ?? null
   }
 
-  async function fetchUnassigned(): Promise<TaskRecordingItem[]> {
-    if (!getToken()) {
-      unassigned.value = []
-      return []
-    }
+  // 详情、保存核对及未归属抽屉复用同一轮列表请求，不缓存已完成的读数。
+  const pending = new Map<number | null, Promise<TaskRecordingItem[]>>()
+  function fetchRecordings(id: number | null): Promise<TaskRecordingItem[]> {
+    const existing = pending.get(id)
+    if (existing) return existing
+    const request = (id == null ? fetchUnassigned() : tasksApi.getRecordings(id)).finally(() => {
+      if (pending.get(id) === request) pending.delete(id)
+    })
+    pending.set(id, request)
+    return request
+  }
+
+  async function fetchUnassigned() {
+    const version = ++unassignedVersion
     unassignedLoading.value = true
     try {
       const list = await tasksApi.getUnassignedRecordings()
-      unassigned.value = list
+      if (version === unassignedVersion) unassigned.value = list
       return list
     } finally {
-      unassignedLoading.value = false
+      if (version === unassignedVersion) unassignedLoading.value = false
     }
   }
 
@@ -186,6 +196,7 @@ export const useTasks = defineStore('tasks', () => {
     action: CollectTaskAction,
   ): Promise<CollectTaskDetail> {
     const updated = await tasksApi.transition(id, action)
+    runningVersion++
     if (updated?.status === 'running') {
       runningTask.value = updated
     } else if (runningTask.value?.id === id) {
@@ -195,6 +206,11 @@ export const useTasks = defineStore('tasks', () => {
   }
 
   function reset() {
+    listRequest?.abort()
+    runningVersion++
+    unassignedVersion++
+    unassignedLoading.value = false
+    pending.clear()
     items.value = []
     total.value = 0
     statusCounts.value = {}
@@ -216,7 +232,7 @@ export const useTasks = defineStore('tasks', () => {
     unassignedLoading,
     fetchList,
     fetchRunningTask,
-    fetchUnassigned,
+    fetchRecordings,
     createTask,
     updateTask,
     deleteTask,

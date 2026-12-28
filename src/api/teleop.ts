@@ -42,6 +42,8 @@ export interface TeleopMonitorOut {
   reported_age_s?: number | null
   server_time?: string
   control_enabled?: boolean
+  motion_enabled?: boolean
+  busy?: boolean
   gateway_ok?: boolean
   session_state?: string | null
   loop_state?: string | null
@@ -79,6 +81,7 @@ export type TeleopControlAction =
   | 'start_runtime'
   | 'stop_runtime'
   | 'kill_runtime'
+  | 'teleop_start'
   | 'pause'
   | 'capture_start'
   | 'capture_stop'
@@ -94,8 +97,8 @@ export const teleopApi = {
   getStreams() {
     return api.get<MonitorStreamsOut>('/monitor/streams')
   },
-  getMonitor() {
-    return api.get<TeleopMonitorOut>('/monitor/teleop')
+  getMonitor(signal?: AbortSignal) {
+    return api.get<TeleopMonitorOut>('/monitor/teleop', undefined, { signal })
   },
   getProcesses() {
     return api.get<TeleopProcessItem[]>('/monitor/teleop/processes')
@@ -104,6 +107,7 @@ export const teleopApi = {
     return api.get<TeleopDebugOut>('/monitor/teleop/debug', { limit })
   },
   control(action: TeleopControlAction) {
-    return api.post<TeleopControlOut>('/teleop/control', { action })
+    const timeout = action === 'teleop_start' ? 100_000 : 45_000
+    return api.post<TeleopControlOut>('/teleop/control', { action }, { signal: AbortSignal.timeout(timeout) })
   },
 }

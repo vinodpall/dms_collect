@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Grid } from 'ant-design-vue'
 import { useRoute } from 'vue-router'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -16,18 +17,16 @@ import {
   ApiError,
   episodesApi,
   importsApi,
-  subscribeTeleopRecorded,
-  teleopApi,
   type CollectTaskAction,
   type CollectTaskItem,
   type EpisodeListItem,
   type ImportJobListItem,
   type ImportKind,
   type ImportStatus,
-  type TeleopMonitorOut,
-  type TeleopProcessItem,
 } from '@/api'
-import { TASK_ACTION_META, taskCountSummary, useTasks } from '@/stores/tasks'
+import { taskStatusText, TASK_ACTION_META, taskCountSummary, useTasks } from '@/stores/tasks'
+import { useTaskControl } from '@/stores/taskControl'
+import { useVisiblePoll } from '@/components/tasks/useVisiblePoll'
 import { useDict } from '@/stores/dict'
 import { useSession } from '@/stores/session'
 import { useUi } from '@/stores/ui'
@@ -36,6 +35,7 @@ import { confirmDlg } from '@/composables/confirm'
 
 const route = useRoute()
 const tasksStore = useTasks()
+const control = useTaskControl()
 const dict = useDict()
 const session = useSession()
 const ui = useUi()
@@ -93,31 +93,15 @@ function openImportJob(id: number) {
   activeImportJobId.value = id
 }
 
-/* ---------- 遥操作实时状态轮询 & WS ---------- */
-const teleopMonitor = ref<TeleopMonitorOut | null>(null)
-const teleopProcesses = ref<TeleopProcessItem[]>([])
-let monitorTimer: ReturnType<typeof setInterval> | null = null
-let wsUnsub: (() => void) | null = null
-
-async function fetchTeleopMonitor() {
-  await Promise.allSettled([
-    teleopApi
-      .getMonitor()
-      .then((res) => {
-        teleopMonitor.value = res
-      })
-      .catch(() => {
-        /* keep last state on transient errors */
-      }),
-    teleopApi
-      .getProcesses()
-      .then((res) => {
-        if (Array.isArray(res)) teleopProcesses.value = res
-      })
-      .catch(() => {
-        /* keep last state on transient errors */
-      }),
-  ])
+const drawerTab = ref<'overview' | 'recordings'>('overview')
+const detailRevision = ref(0)
+function openTask(id: number, records = false) {
+  drawerTab.value = records ? 'recordings' : 'overview'
+  ui.taskDrawerId = id
+}
+function closeTask() {
+  ui.taskDrawerId = null
+  drawerTab.value = 'overview'
 }
 
 /* ---------- Tab 1：采集任务（对接 /collect/tasks） ---------- */
@@ -139,7 +123,7 @@ const taskSceneOpts = computed(() => [
 
 const TASK_STATUS_OPTS = [
   { value: 'all', label: '全部状态' },
-  ...STATUS_KEYS.map((k) => ({ value: k, label: TASK_ST[k][1] })),
+  ...STATUS_KEYS.map((k) => ({ value: k, label: taskStatusText(k) })),
 ]
 
 async function fetchTasks(silent = false) {
@@ -151,18 +135,15 @@ async function fetchTasks(silent = false) {
       sort: taskQuery.sort || undefined,
       page: taskQuery.page,
       size: taskQuery.size,
-    })
+    }, silent)
   } catch (err: any) {
     if (!silent) toast(err?.message || '加载采集任务失败', { type: 'warn' })
   }
 }
 
 async function refreshTaskArea() {
-  await Promise.allSettled([
-    fetchTasks(true),
-    tasksStore.fetchRunningTask(),
-    tasksStore.fetchUnassigned(),
-  ])
+  detailRevision.value++
+  await Promise.allSettled([fetchTasks(true), control.refresh(), tasksStore.fetchRecordings(null)])
 }
 
 watch(
@@ -185,8 +166,10 @@ watch(
   },
 )
 
-function onTaskTableChange(p: { current?: number }) {
-  taskQuery.page = p.current ?? 1
+function onTaskTableChange(p: { current?: number }, _: unknown, sort: { order?: string }) {
+  const next = sort.order === 'descend' ? '-updated_at' : 'updated_at'
+  taskQuery.page = taskQuery.sort !== next ? 1 : p.current ?? 1
+  taskQuery.sort = next
   fetchTasks()
 }
 
@@ -202,37 +185,46 @@ function taskPct(record: CollectTaskItem): number {
   return Math.min(100, Math.round((s.recorded / s.target) * 100))
 }
 
-const taskCols = [
-  { title: '任务', key: 'name', width: 250, ellipsis: true },
-  { title: '场景 / 数据集', key: 'scene', width: 220, ellipsis: true },
-  { title: '操作员', key: 'operator', width: 104, ellipsis: true },
-  { title: '采集进度', key: 'progress', width: 168 },
-  { title: '状态', key: 'status', width: 100, align: 'center' as const },
-  { title: '更新时间', key: 'updated_at', width: 146, ellipsis: true },
-  { title: '操作', key: 'act', width: 148, align: 'center' as const },
-]
+const screen = Grid.useBreakpoint()
+const taskCols = computed(() => [
+  { title: '任务名称', key: 'name', ellipsis: true },
+  { title: '场景 / 数据集', key: 'scene', width: screen.value.xl ? '19%' : '16%', ellipsis: true },
+  { title: '已录 / 目标', key: 'progress', width: screen.value.xl ? '14%' : 108 },
+  { title: '任务状态', key: 'status', width: screen.value.xl ? 104 : 94 },
+  { title: '操作员', key: 'operator', width: '10%', ellipsis: true },
+  { title: '更新时间', key: 'updated_at', width: screen.value.xl ? 152 : 120, sorter: true, ellipsis: true,
+    sortOrder: taskQuery.sort.startsWith('-') ? 'descend' as const : 'ascend' as const },
+  { title: '操作', key: 'act', width: screen.value.xl ? 130 : 114, align: 'center' as const },
+].filter(({ key }) => {
+  if (key === 'operator') return screen.value.xl
+  if (key === 'updated_at' || key === 'scene') return screen.value.lg
+  if (key === 'progress') return screen.value.md
+  return true
+}))
 
 const taskCustomRow = (r: CollectTaskItem) => ({
-  class: 'row-click',
-  onClick: () => {
-    ui.taskDrawerId = r.id
-  },
+  class: r.id === tasksStore.runningTask?.id ? 'row-click tk-current' : 'row-click',
+  onClick: () => openTask(r.id),
 })
 
 function quickAction(r: CollectTaskItem): CollectTaskAction | null {
   const acts = r.actions || []
+  if (rowActionBusy.value?.startsWith(r.id + ':')) {
+    return acts.find(a => rowActionBusy.value === r.id + ':' + a) ?? null
+  }
   const priority: CollectTaskAction[] = ['start', 'resume', 'submit', 'pause']
-  return priority.find((a) => acts.includes(a)) ?? null
+  return priority.find((a) => acts.includes(a) && !control.taskBlock(r, a)) ?? null
 }
 
 async function runQuickAction(r: CollectTaskItem, action: CollectTaskAction) {
   if (!mayEdit.value || rowActionBusy.value) return
   rowActionBusy.value = `${r.id}:${action}`
   try {
-    await tasksStore.transitionTask(r.id, action)
-    toast(`任务 #${r.id} 已执行：${TASK_ACTION_META[action]?.label || action}`)
+    await control.transition(r, action)
+    toast(`${TASK_ACTION_META[action].label}成功`)
     await refreshTaskArea()
   } catch (err: any) {
+    void refreshTaskArea()
     const code = err instanceof ApiError ? err.code : -1
     if (code === 40902) {
       const src = err?.data?.task || err?.data
@@ -244,7 +236,7 @@ async function runQuickAction(r: CollectTaskItem, action: CollectTaskAction) {
           msg: `当前被「${occName || `任务 #${occId}`}」占用，同一时间只能有一个采集中任务。是否查看占用任务？`,
           ok: '查看占用任务',
         })
-        if (go) ui.taskDrawerId = occId
+        if (go) openTask(occId)
       } else {
         toast(err?.message || '已有其他任务在采集中', { type: 'warn' })
       }
@@ -258,13 +250,11 @@ async function runQuickAction(r: CollectTaskItem, action: CollectTaskAction) {
   }
 }
 
-function onTaskSaved(saved: CollectTaskItem, autoStarted: boolean) {
+function onTaskSaved(_saved: CollectTaskItem, autoStarted: boolean) {
   refreshTaskArea()
-  fetchTeleopMonitor()
   if (autoStarted) {
-    ui.taskDrawerId = saved.id
-  } else if (!editingTask.value) {
-    toast(`任务「${saved.name}」已创建`, { action: '查看', onAction: () => (ui.taskDrawerId = saved.id) })
+    tab.value = 'tasks'
+    closeTask()
   }
   editingTask.value = null
 }
@@ -336,8 +326,11 @@ function fmtTime(iso: string | null | undefined): string {
   return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 16)
 }
 
-async function fetchEpisodes() {
-  epLoading.value = true
+let epVersion = 0
+async function fetchEpisodes(silent = false) {
+  if (silent && epLoading.value) return
+  const request = ++epVersion
+  epLoading.value = !silent
   try {
     const res = await episodesApi.list({
       page: epQuery.page,
@@ -347,14 +340,16 @@ async function fetchEpisodes() {
       scene_id: epQuery.sceneId === 'all' ? undefined : epQuery.sceneId,
       verdict: epQuery.verdict === 'all' ? undefined : epQuery.verdict,
     })
+    if (request !== epVersion) return
     epItems.value = Array.isArray(res?.items) ? res.items : []
     epTotal.value = res?.total ?? epItems.value.length
   } catch (err: any) {
+    if (request !== epVersion || silent) return
     epItems.value = []
     epTotal.value = 0
     toast(err?.message || '加载采集历史失败', { type: 'warn' })
   } finally {
-    epLoading.value = false
+    if (request === epVersion) epLoading.value = false
   }
 }
 
@@ -445,8 +440,11 @@ const IMP_STATUS_OPTS = [
   { value: 'canceled', label: '已放弃' },
 ]
 
-async function fetchImportJobs() {
-  impLoading.value = true
+let impVersion = 0
+async function fetchImportJobs(silent = false) {
+  if (silent && impLoading.value) return
+  const request = ++impVersion
+  impLoading.value = !silent
   try {
     const res = await importsApi.list({
       page: impQuery.page,
@@ -455,14 +453,16 @@ async function fetchImportJobs() {
       status: impQuery.status === 'all' ? undefined : impQuery.status,
       mine: impQuery.mine ? true : undefined,
     })
+    if (request !== impVersion) return
     impItems.value = Array.isArray(res?.items) ? res.items : []
     impTotal.value = res?.total ?? impItems.value.length
   } catch (err: any) {
+    if (request !== impVersion || silent) return
     impItems.value = []
     impTotal.value = 0
     toast(err?.message || '加载导入记录失败', { type: 'warn' })
   } finally {
-    impLoading.value = false
+    if (request === impVersion) impLoading.value = false
   }
 }
 
@@ -495,61 +495,41 @@ const impCols = [
   { title: '操作', key: 'act', width: 84, align: 'center' as const },
 ]
 
-watch(tab, (v) => {
-  if (v === 'tasks') refreshTaskArea()
-  else if (v === 'hist') fetchEpisodes()
-  else if (v === 'imports') fetchImportJobs()
+const showTasks = computed(() => tab.value === 'tasks' || ui.taskDrawerId !== null || ui.wizardOpen)
+useVisiblePoll(() => showTasks.value || control.saving || control.recording || control.pending
+  ? control.saving ? 1000 : 2000
+  : 0, control.poll)
+
+useVisiblePoll(() => tab.value === 'tasks' ? 10_000 : 0, async () => {
+  await Promise.allSettled([fetchTasks(tasksStore.items.length > 0), tasksStore.fetchRecordings(null)])
+})
+useVisiblePoll(() => tab.value === 'hist' ? 15_000 : 0, () => fetchEpisodes(epItems.value.length > 0))
+useVisiblePoll(() => tab.value === 'imports' ? 6000 : 0, () => fetchImportJobs(impItems.value.length > 0))
+
+watch(() => control.revision, () => {
+  if (showTasks.value && !document.hidden) {
+    detailRevision.value++
+    void fetchTasks(true)
+  }
 })
 
 function onImportChanged() {
   if (tab.value === 'hist') fetchEpisodes()
   if (tab.value === 'imports') fetchImportJobs()
-  if (tab.value === 'tasks') refreshTaskArea()
+  if (showTasks.value) refreshTaskArea()
 }
 
 onMounted(() => {
-  if (!dict.scenes.length) {
-    dict.fetchAll()
-  }
-  refreshTaskArea()
-  if (tab.value === 'hist') fetchEpisodes()
-  else if (tab.value === 'imports') fetchImportJobs()
-  fetchTeleopMonitor()
-
-  monitorTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && (tab.value === 'tasks' || ui.taskDrawerId !== null)) {
-      fetchTeleopMonitor()
-    }
-  }, 2500)
-
-  wsUnsub = subscribeTeleopRecorded((ev) => {
-    if (!ev.task_id) {
-      toast(`收到新未归属录制：${ev.dir}（${ev.recorded_frames ?? 0} 帧）`)
-    }
-    refreshTaskArea()
-  })
+  if (!dict.scenes.length) dict.fetchAll()
 })
-
 onBeforeUnmount(() => {
-  if (monitorTimer) clearInterval(monitorTimer)
-  if (wsUnsub) wsUnsub()
   if (taskSearchTimer) clearTimeout(taskSearchTimer)
   if (epSearchTimer) clearTimeout(epSearchTimer)
 })
-
-const showActiveControlBar = computed(() =>
-  Boolean(
-    tasksStore.runningTask ||
-    teleopMonitor.value?.online ||
-    teleopMonitor.value?.control_enabled ||
-    teleopMonitor.value?.gateway_ok === false ||
-    teleopProcesses.value.some((p) => p.running),
-  ),
-)
 </script>
 
 <template>
-  <PageHead title="采集任务">
+  <PageHead title="采集任务" class="tk-head">
     <template #desc>
       <div style="margin-top:10px">
         <div class="cyber-tabs" role="tablist" aria-label="视图切换">
@@ -606,44 +586,38 @@ const showActiveControlBar = computed(() =>
       </template>
     </a-dropdown>
 
-    <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openCreateTask">
-      <AppIcon name="plus" size="sm" />新建任务
-    </a-button>
   </PageHead>
 
   <!-- TAB 1：采集任务 -->
   <template v-if="tab === 'tasks'">
-    <div v-if="showActiveControlBar" class="tk-live-wrap">
-      <TeleopControlPanel
-        :monitor="teleopMonitor"
-        :processes="teleopProcesses"
-        :running-task="tasksStore.runningTask"
-        @refresh-monitor="fetchTeleopMonitor"
-        @controlled="refreshTaskArea"
-        @open-task="(id) => (ui.taskDrawerId = id)"
-      />
+    <div class="tk-live-wrap" :class="{ live: control.recording }">
+      <TeleopControlPanel @open-task="openTask" />
     </div>
 
-    <div class="card">
+    <div class="card task-list">
       <div class="toolbar">
-        <a-select v-model:value="taskQuery.status" style="width:128px" aria-label="状态" :options="TASK_STATUS_OPTS" />
-        <a-select v-model:value="taskQuery.sceneId" style="width:156px" aria-label="场景" :options="taskSceneOpts" />
-        <a-input
-          v-model:value="taskQuery.keyword"
-          class="grow"
-          allow-clear
-          placeholder="搜索任务名称或编号"
-          aria-label="搜索任务"
-        >
+        <a-input v-model:value="taskQuery.keyword" class="grow tk-search" allow-clear placeholder="任务名称或编号" aria-label="搜索任务">
           <template #prefix><AppIcon name="search" /></template>
         </a-input>
+        <a-select v-model:value="taskQuery.status" class="tk-status" aria-label="状态" :options="TASK_STATUS_OPTS" />
+        <a-select v-model:value="taskQuery.sceneId" class="tk-scene" aria-label="场景" :options="taskSceneOpts" />
+        <a-button v-if="!screen.lg" type="text" title="按更新时间排序"
+          @click="onTaskTableChange({}, null, { order: taskQuery.sort.startsWith('-') ? 'ascend' : 'descend' })">
+          <AppIcon :name="taskQuery.sort.startsWith('-') ? 'down' : 'up'" size="sm" />更新时间
+        </a-button>
+        <a-button v-if="taskQuery.keyword || taskQuery.status !== 'all' || taskQuery.sceneId !== 'all'" type="link" @click="clearTaskFilters">重置</a-button>
+        <span class="tk-space"></span>
         <a-button
           v-if="tasksStore.unassigned.length > 0"
+          type="text"
           @click="openUnassigned()"
         >
           <AppIcon name="inbox" size="sm" />
           未归属录制
           <span class="tk-unassigned-cnt num">{{ tasksStore.unassigned.length }}</span>
+        </a-button>
+        <a-button v-if="mayEdit" :type="tasksStore.runningTask || control.recording ? 'default' : 'primary'" @click="openCreateTask">
+          <AppIcon name="plus" size="sm" />新建任务
         </a-button>
       </div>
 
@@ -652,6 +626,7 @@ const showActiveControlBar = computed(() =>
         size="middle"
         :loading="tasksStore.loading"
         :columns="taskCols"
+        :scroll="{ x: screen.md ? 470 : 340 }"
         :data-source="tasksStore.items"
         :custom-row="taskCustomRow"
         :pagination="{
@@ -668,7 +643,7 @@ const showActiveControlBar = computed(() =>
           <div v-if="column.key === 'name'" class="cell-main tk-name-cell">
             <b class="tk-task-title cell-ellipsis" :title="record.name">{{ record.name }}</b>
             <small class="mono muted cell-ellipsis">
-              {{ record.code || `#${record.id}` }}<template v-if="record.spec"> · 规格 {{ record.spec }}</template>
+              {{ record.code || `#${record.id}` }}
             </small>
           </div>
 
@@ -684,7 +659,7 @@ const showActiveControlBar = computed(() =>
           </div>
 
           <span v-else-if="column.key === 'operator'" class="cell-ellipsis">
-            {{ record.operator_name || '' }}
+            {{ record.operator_name || '—' }}
           </span>
 
           <div v-else-if="column.key === 'progress'" class="tk-prog-cell">
@@ -693,9 +668,6 @@ const showActiveControlBar = computed(() =>
                 <b class="tk-prog-num">{{ taskCountSummary(record).recorded }}</b>
                 <span v-if="taskCountSummary(record).target" class="muted"> / {{ taskCountSummary(record).target }}</span>
                 <span v-else-if="taskCountSummary(record).recorded > 0" class="muted"> 条</span>
-              </span>
-              <span v-if="taskCountSummary(record).imported > 0" class="tk-prog-sub num">
-                已入库 {{ taskCountSummary(record).imported }}
               </span>
             </div>
             <div v-if="taskCountSummary(record).target > 0" class="tk-prog-track" aria-hidden="true">
@@ -710,52 +682,42 @@ const showActiveControlBar = computed(() =>
           <StatusBadge
             v-else-if="column.key === 'status'"
             :kind="TASK_ST[record.status as TaskStatus]?.[0] || ''"
-            :text="record.status_label || TASK_ST[record.status as TaskStatus]?.[1] || record.status"
+            :text="taskStatusText(record.status, record.status_label)"
           />
 
-          <span v-else-if="column.key === 'updated_at'" class="muted num cell-ellipsis">
-            {{ fmtTime(record.updated_at || record.created_at) }}
+          <span v-else-if="column.key === 'updated_at'" class="muted num cell-ellipsis" :title="fmtTime(record.updated_at || record.created_at)">
+            {{ fmtTime(record.updated_at || record.created_at).slice(screen.xl ? 0 : 5) }}
           </span>
 
           <div v-else-if="column.key === 'act'" class="act-links" @click.stop>
-            <a-button size="small" type="link" @click="ui.taskDrawerId = record.id">
-              详情
-            </a-button>
-            <a-button
-              v-if="mayEdit && (record.status === 'draft' || record.status === 'ready')"
-              size="small"
-              type="link"
-              @click="openEditTask(record)"
-            >
-              编辑
-            </a-button>
-            <a-button
-              v-if="mayEdit && quickAction(record)"
-              size="small"
-              type="link"
+            <a-button v-if="mayEdit && quickAction(record)" size="small" type="link"
               :loading="rowActionBusy === `${record.id}:${quickAction(record)}`"
-              @click="runQuickAction(record, quickAction(record)!)"
-            >
-              {{ TASK_ACTION_META[quickAction(record)!]?.label }}
+              @click="runQuickAction(record, quickAction(record)!)">
+              {{ TASK_ACTION_META[quickAction(record)!].label }}
             </a-button>
+            <a-button v-else-if="taskCountSummary(record).recorded" size="small" type="link" @click="openTask(record.id, true)">记录</a-button>
+            <a-button v-else size="small" type="link" @click="openTask(record.id)">详情</a-button>
+            <a-dropdown :trigger="['click']" placement="bottomRight">
+              <a-button type="text" size="small" :aria-label="record.name + ' 更多操作'"><AppIcon name="more" /></a-button>
+              <template #overlay>
+                <a-menu>
+                  <a-menu-item key="info" @click="openTask(record.id)">任务详情</a-menu-item>
+                  <a-menu-item key="records" @click="openTask(record.id, true)">录制记录</a-menu-item>
+                  <a-menu-item v-if="mayEdit && ['draft','ready'].includes(record.status)" key="edit" @click="openEditTask(record)">编辑任务</a-menu-item>
+                </a-menu>
+              </template>
+            </a-dropdown>
           </div>
         </template>
         <template #emptyText>
-          <EmptyState icon="inbox" title="没有符合条件的采集任务">
-            <div class="row" style="gap:8px;margin-top:6px">
-              <a-button v-if="taskQuery.status !== 'all' || taskQuery.sceneId !== 'all' || taskQuery.keyword" size="small" @click="clearTaskFilters">
-                清除筛选
-              </a-button>
-              <a-button v-if="mayEdit" size="small" type="primary" @click="openCreateTask">新建任务</a-button>
-            </div>
-          </EmptyState>
+          <EmptyState icon="inbox" title="没有符合条件的采集任务" />
         </template>
       </a-table>
     </div>
   </template>
 
   <!-- TAB 2：采集历史 -->
-  <div v-else-if="tab === 'hist'" class="card">
+  <div v-else-if="tab === 'hist'" class="card tk-history">
     <div class="toolbar">
       <a-select v-model:value="epQuery.source" style="width:130px" aria-label="来源" :options="EP_SRC_OPTS" />
       <a-select v-model:value="epQuery.sceneId" style="width:148px" aria-label="场景" :options="EP_SCENE_OPTS" />
@@ -769,6 +731,7 @@ const showActiveControlBar = computed(() =>
       row-key="id"
       :loading="epLoading"
       :columns="histCols"
+      :scroll="{ x: 1040 }"
       :data-source="epItems"
       :custom-row="epCustomRow"
       :pagination="{
@@ -786,7 +749,10 @@ const showActiveControlBar = computed(() =>
           <img v-if="record.thumb_url" :src="record.thumb_url" alt="" class="ep-list-thumb" />
           <span v-else class="ep-list-thumb-empty"><AppIcon name="camera" size="sm" /></span>
         </template>
-        <span v-else-if="column.key === 'file_name'" class="mono cell-ellipsis" style="font-size:12.5px" :title="record.file_name">{{ record.file_name }}</span>
+        <div v-else-if="column.key === 'file_name'" class="cell-main">
+          <span class="mono cell-ellipsis" :title="record.file_name">{{ record.file_name }}</span>
+          <small v-if="record.batch_code || record.batch_id" class="mono muted">{{ record.batch_code || record.batch_id }}</small>
+        </div>
         <span v-else-if="column.key === 'source'" class="cell-ellipsis">{{ EP_SOURCE_LABELS[record.source] || record.source }}</span>
         <span v-else-if="column.key === 'scene_name'" class="cell-ellipsis" :title="record.scene_name || ''">{{ record.scene_name || '' }}</span>
         <span v-else-if="column.key === 'dataset_name'" class="muted cell-ellipsis" :title="record.dataset_name || ''">{{ record.dataset_name || '' }}</span>
@@ -803,7 +769,7 @@ const showActiveControlBar = computed(() =>
   </div>
 
   <!-- TAB 3：导入记录 -->
-  <div v-else class="card">
+  <div v-else class="card tk-history">
     <div class="toolbar">
       <a-select v-model:value="impQuery.kind" style="width:140px" aria-label="导入方式" :options="IMP_KIND_OPTS" />
       <a-select v-model:value="impQuery.status" style="width:140px" aria-label="导入状态" :options="IMP_STATUS_OPTS" />
@@ -814,6 +780,7 @@ const showActiveControlBar = computed(() =>
       row-key="id"
       :loading="impLoading"
       :columns="impCols"
+      :scroll="{ x: 980 }"
       :data-source="impItems"
       :custom-row="impCustomRow"
       :pagination="{
@@ -828,9 +795,10 @@ const showActiveControlBar = computed(() =>
     >
       <template #bodyCell="{ column, record }">
         <span v-if="column.key === 'id'" class="mono">#{{ record.id }}</span>
-        <span v-else-if="column.key === 'kind'" class="cell-ellipsis">
-          {{ impKindLabel(record) }}
-        </span>
+        <div v-else-if="column.key === 'kind'" class="cell-main">
+          <span>{{ impKindLabel(record) }}</span>
+          <small v-if="record.batch_code || record.batch_id" class="mono muted">{{ record.batch_code || record.batch_id }}</small>
+        </div>
         <StatusBadge
           v-else-if="column.key === 'status'"
           :kind="IMP_STATUS_MAP[record.status as ImportStatus]?.[0] || 'muted'"
@@ -857,29 +825,27 @@ const showActiveControlBar = computed(() =>
 
   <TaskDrawer
     :task-id="ui.taskDrawerId"
-    :monitor="teleopMonitor"
-    :processes="teleopProcesses"
+    :initial-tab="drawerTab"
+    :revision="detailRevision"
     :running-task="tasksStore.runningTask"
-    @close="ui.taskDrawerId = null"
+    @close="closeTask"
     @changed="refreshTaskArea"
     @edit="openEditTask"
-    @open-task="(id) => (ui.taskDrawerId = id)"
+    @open-task="openTask"
     @open-import-job="openImportJob"
     @open-episode="(id) => (activeEpisodeId = id)"
     @open-unassigned="(id) => openUnassigned(id)"
-    @refresh-monitor="fetchTeleopMonitor"
   />
   <TaskWizard
     :open="ui.wizardOpen"
     :task="editingTask"
     @close="() => { ui.wizardOpen = false; editingTask = null }"
     @saved="onTaskSaved"
-    @open-task="(id) => (ui.taskDrawerId = id)"
+    @open-task="openTask"
   />
   <UnassignedRecordingsDrawer
     :open="unassignedOpen"
     :default-task-id="unassignedDefaultTaskId"
-    :tasks="tasksStore.items"
     @close="unassignedOpen = false"
     @changed="refreshTaskArea"
     @open-episode="(id) => (activeEpisodeId = id)"
@@ -911,7 +877,38 @@ const showActiveControlBar = computed(() =>
 
 <style scoped>
 .tk-live-wrap {
-  margin-bottom: 14px;
+  min-width: 340px;
+}
+.tk-live-wrap.live {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--surface);
+  border-radius: 8px;
+}
+.task-list :deep(.ant-table-tbody > tr.tk-current:not(:hover) > td) {
+  background: var(--accent-soft) !important;
+}
+.tk-head, .task-list, .tk-history { min-width: 340px; }
+.task-list .toolbar .tk-search { max-width: 280px; }
+.tk-space { flex: 1 1 0; }
+.tk-status { width: 128px; }
+.tk-scene { width: 156px; }
+@media (max-width: 1199px) {
+  .task-list .toolbar { gap: 8px; padding: 12px; }
+  .task-list .toolbar .tk-search { flex: 1 1 160px; min-width: 148px; }
+  .tk-space { display: none; }
+  .tk-status { width: 108px; }
+  .tk-scene { width: 122px; }
+  .task-list :deep(.ant-table-wrapper .ant-table-thead > tr > th),
+  .task-list :deep(.ant-table-wrapper .ant-table-tbody > tr:not(.ant-table-measure-row) > td) {
+    padding-inline: 9px !important;
+  }
+}
+@media (max-width: 991px) {
+  .tk-head { gap: 10px; }
+  .task-list .toolbar .tk-search { max-width: none; }
+  .task-list .toolbar .tk-status, .task-list .toolbar .tk-scene { flex: 1 1 110px; }
 }
 .tk-unassigned-cnt {
   display: inline-flex;
@@ -952,11 +949,6 @@ const showActiveControlBar = computed(() =>
 .tk-prog-num {
   font-weight: 600;
   color: var(--text);
-}
-.tk-prog-sub {
-  font-size: 11.5px;
-  color: var(--good);
-  white-space: nowrap;
 }
 .tk-prog-track {
   height: 3px;
