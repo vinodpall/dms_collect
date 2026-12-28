@@ -25,6 +25,7 @@ import {
   type ImportKind,
   type ImportStatus,
   type TeleopMonitorOut,
+  type TeleopProcessItem,
 } from '@/api'
 import { TASK_ACTION_META, taskCountSummary, useTasks } from '@/stores/tasks'
 import { useDict } from '@/stores/dict'
@@ -94,15 +95,29 @@ function openImportJob(id: number) {
 
 /* ---------- 遥操作实时状态轮询 & WS ---------- */
 const teleopMonitor = ref<TeleopMonitorOut | null>(null)
+const teleopProcesses = ref<TeleopProcessItem[]>([])
 let monitorTimer: ReturnType<typeof setInterval> | null = null
 let wsUnsub: (() => void) | null = null
 
 async function fetchTeleopMonitor() {
-  try {
-    teleopMonitor.value = await teleopApi.getMonitor()
-  } catch {
-    /* keep last state on transient errors */
-  }
+  await Promise.allSettled([
+    teleopApi
+      .getMonitor()
+      .then((res) => {
+        teleopMonitor.value = res
+      })
+      .catch(() => {
+        /* keep last state on transient errors */
+      }),
+    teleopApi
+      .getProcesses()
+      .then((res) => {
+        if (Array.isArray(res)) teleopProcesses.value = res
+      })
+      .catch(() => {
+        /* keep last state on transient errors */
+      }),
+  ])
 }
 
 /* ---------- Tab 1：采集任务（对接 /collect/tasks） ---------- */
@@ -517,7 +532,14 @@ onBeforeUnmount(() => {
   if (epSearchTimer) clearTimeout(epSearchTimer)
 })
 
-const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || teleopMonitor.value?.online))
+const showActiveControlBar = computed(() =>
+  Boolean(
+    tasksStore.runningTask ||
+    teleopMonitor.value?.online ||
+    teleopMonitor.value?.gateway_ok === false ||
+    teleopProcesses.value.some((p) => p.running),
+  ),
+)
 </script>
 
 <template>
@@ -577,6 +599,7 @@ const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || te
     <div v-if="showActiveControlBar" class="tk-live-wrap">
       <TeleopControlPanel
         :monitor="teleopMonitor"
+        :processes="teleopProcesses"
         :running-task="tasksStore.runningTask"
         compact
         @refresh-monitor="fetchTeleopMonitor"
@@ -810,6 +833,7 @@ const showActiveControlBar = computed(() => Boolean(tasksStore.runningTask || te
   <TaskDrawer
     :task-id="ui.taskDrawerId"
     :monitor="teleopMonitor"
+    :processes="teleopProcesses"
     :running-task="tasksStore.runningTask"
     @close="ui.taskDrawerId = null"
     @changed="refreshTaskArea"

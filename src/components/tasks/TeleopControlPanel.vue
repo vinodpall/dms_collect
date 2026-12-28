@@ -9,6 +9,7 @@ import {
   type CollectTaskItem,
   type TeleopControlAction,
   type TeleopMonitorOut,
+  type TeleopProcessItem,
 } from '@/api'
 import { useSession } from '@/stores/session'
 import { confirmDlg } from '@/composables/confirm'
@@ -17,11 +18,13 @@ import { toast } from '@/composables/toast'
 const props = withDefaults(
   defineProps<{
     monitor: TeleopMonitorOut | null
+    processes?: TeleopProcessItem[]
     runningTask: CollectTaskItem | null
     compact?: boolean
     showPreviewToggle?: boolean
   }>(),
   {
+    processes: () => [],
     compact: false,
     showPreviewToggle: true,
   },
@@ -38,6 +41,8 @@ const hasPerm = computed(() => session.can('tasks'))
 const controlEnabled = computed(() => props.monitor?.control_enabled === true)
 const canControl = computed(() => hasPerm.value && controlEnabled.value)
 const online = computed(() => Boolean(props.monitor?.online))
+const gatewayOk = computed(() => props.monitor?.gateway_ok !== false)
+const paused = computed(() => Boolean(props.monitor?.paused || props.monitor?.loop_state === 'PAUSED'))
 const recording = computed(() => Boolean(props.monitor?.recording))
 
 const busyAction = ref<TeleopControlAction | null>(null)
@@ -63,6 +68,12 @@ const disabledReason = computed(() => {
   return ''
 })
 
+const killRuntimeTip = computed(() => {
+  if (!canControl.value) return disabledReason.value
+  if (recording.value) return '当前正在录制中，强制终止可能导致未落盘数据丢失；仅在程序卡死时使用'
+  return '仅在「停止控制程序」无响应或程序卡死时使用'
+})
+
 const canStartCapture = computed(() =>
   canControl.value && online.value && !recording.value && Boolean(props.runningTask) && !busyAction.value,
 )
@@ -74,14 +85,17 @@ const startCaptureTip = computed(() => {
   return '开始录制（将自动归属到当前采集中的任务）'
 })
 
-async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: string; confirmMsg?: string }) {
+async function runAction(
+  action: TeleopControlAction,
+  opts?: { confirmTitle?: string; confirmMsg?: string; okText?: string },
+) {
   if (!canControl.value || busyAction.value) return
   if (opts?.confirmTitle) {
     const ok = await confirmDlg({
       title: opts.confirmTitle,
       msg: opts.confirmMsg || '请确认现场设备处于安全状态后再继续。',
-      ok: '确认执行',
-      danger: action === 'stop_vr' || action === 'stop_runtime',
+      ok: opts.okText || '确认执行',
+      danger: action === 'stop_vr' || action === 'stop_runtime' || action === 'kill_runtime',
     })
     if (!ok) return
   }
@@ -127,9 +141,16 @@ async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: st
     <div class="tctrl-top">
       <div class="row wrap" style="gap:8px;align-items:center">
         <b>遥操作远程控制</b>
-        <StatusBadge :kind="online ? 'good' : ''" :text="online ? '控制程序在线' : '控制程序离线'" />
+        <StatusBadge v-if="monitor && !gatewayOk" kind="warn" text="消息网关异常" />
+        <StatusBadge v-else :kind="online ? 'good' : ''" :text="online ? '控制程序在线' : '控制程序离线'" />
+        <a-tooltip
+          v-if="online && paused"
+          :title="monitor?.session_label ? `会话：${monitor.session_label}（控制环已暂停）` : '控制环处于暂停态'"
+        >
+          <StatusBadge kind="warn" text="已暂停" />
+        </a-tooltip>
         <StatusBadge
-          v-if="online && monitor?.session_label"
+          v-else-if="online && monitor?.session_label"
           kind="info"
           :text="monitor.session_label"
         />
@@ -157,6 +178,13 @@ async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: st
         </a-button>
       </div>
     </div>
+
+    <a-alert
+      v-if="monitor && !gatewayOk"
+      type="warning"
+      show-icon
+      message="平台消息网关异常，暂无法确认控制程序状态，控制指令可能无法送达"
+    />
 
     <a-alert
       v-if="uncertainWarning"
@@ -216,6 +244,24 @@ async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: st
           >
             停止控制程序
           </a-button>
+          <a-tooltip :title="killRuntimeTip">
+            <a-button
+              size="small"
+              danger
+              type="dashed"
+              :loading="busyAction === 'kill_runtime'"
+              :disabled="!canControl || !!busyAction"
+              @click="runAction('kill_runtime', {
+                confirmTitle: '强制终止控制程序？',
+                confirmMsg: recording
+                  ? '当前正处于录制状态，强制终止可能导致未落盘数据丢失！仅建议在「停止控制程序」无响应或程序卡死时使用。'
+                  : '将直接强制结束遥操作控制程序进程，仅建议在正常停止无响应或程序卡死时使用，请确保机械臂处于安全位置。',
+                okText: '确认强制终止',
+              })"
+            >
+              强制终止
+            </a-button>
+          </a-tooltip>
         </div>
       </div>
 
@@ -225,11 +271,11 @@ async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: st
           <a-button
             size="small"
             :loading="busyAction === 'pause'"
-            :disabled="!canControl || !online || !!busyAction"
-            :title="!online ? '控制程序当前不在线' : (disabledReason || undefined)"
+            :disabled="!canControl || !online || paused || !!busyAction"
+            :title="paused ? '遥操作当前已处于暂停状态' : (!online ? '控制程序当前不在线' : (disabledReason || undefined))"
             @click="runAction('pause')"
           >
-            <AppIcon name="pause" size="sm" />暂停遥操作
+            <AppIcon name="pause" size="sm" />{{ paused ? '已暂停' : '暂停遥操作' }}
           </a-button>
           <a-tooltip :title="startCaptureTip">
             <a-button
@@ -262,7 +308,7 @@ async function runAction(action: TeleopControlAction, opts?: { confirmTitle?: st
     </div>
 
     <div v-if="showPreviewToggle && previewOpen" class="tctrl-preview">
-      <TeleopMonitorPanel :monitor="monitor" :compact="compact" :stream-active="previewOpen" />
+      <TeleopMonitorPanel :monitor="monitor" :processes="processes" :compact="compact" :stream-active="previewOpen" />
     </div>
   </div>
 </template>

@@ -12,6 +12,7 @@ import {
   type StationItem,
   type DeviceKitItem,
   type DeviceTypeItem,
+  type TeleopOptionItem,
   type StationCreatePayload,
   type StationUpdatePayload,
 } from '@/api'
@@ -48,6 +49,10 @@ export interface Device {
   occupiedTaskCode: string
   calib: { at: string; by: string; items: string[] } | null
   cfg: DevCfg
+  teleopKey: string | null
+  statusNote: string
+  realtime: Record<string, any> | null
+  runtime: Record<string, any> | null
   version: number
   updatedAt: string
 }
@@ -147,11 +152,17 @@ export const useDevices = defineStore('devices', () => {
   const stations = ref<StationItem[]>([])
   const kits = ref<DeviceKitItem[]>([])
   const types = ref<DeviceTypeItem[]>([])
+  const teleopOptions = ref<TeleopOptionItem[]>([])
   const eventsByDevice = ref<Record<number, DeviceEventItem[]>>({})
   const loading = ref(false)
   const loadingStations = ref(false)
+  const loadingTeleopOptions = ref(false)
 
   const byId = (id: string) => list.value.find((d) => d.id === id || String(d.numericId) === id)
+  const teleopLabel = (key: string | null | undefined) => {
+    if (!key) return ''
+    return teleopOptions.value.find((x) => x.key === key)?.name || key
+  }
 
   function typeMeta(typeNameOrCode: string) {
     const t = types.value.find((x) => x.type === typeNameOrCode || x.label === typeNameOrCode)
@@ -228,6 +239,10 @@ export const useDevices = defineStore('devices', () => {
           }
         : null,
       cfg: item.config && item.config.rate ? (item.config as DevCfg) : { ...meta.def },
+      teleopKey: item.teleop_key ?? null,
+      statusNote: item.status_note || '',
+      realtime: item.realtime ?? null,
+      runtime: item.runtime ?? null,
       version: item.version ?? 0,
       updatedAt: item.updated_at ? item.updated_at.replace('T', ' ').slice(0, 16) : '',
     }
@@ -291,18 +306,33 @@ export const useDevices = defineStore('devices', () => {
     }
   }
 
+  async function fetchTeleopOptions(): Promise<TeleopOptionItem[]> {
+    if (!getToken()) return []
+    loadingTeleopOptions.value = true
+    try {
+      const res = await devicesApi.getTeleopOptions()
+      teleopOptions.value = Array.isArray(res) ? res : []
+      return teleopOptions.value
+    } finally {
+      loadingTeleopOptions.value = false
+    }
+  }
+
   async function fetchDeviceDetail(numericId: number): Promise<Device> {
     const res = await devicesApi.get(numericId)
     const mapped = mapApiDevice(res)
     const idx = list.value.findIndex((x) => x.numericId === numericId)
     if (idx >= 0) list.value[idx] = mapped
     else list.value.unshift(mapped)
+    if (Array.isArray(res.events) && res.events.length && !eventsByDevice.value[numericId]?.length) {
+      eventsByDevice.value[numericId] = res.events
+    }
     return mapped
   }
 
   async function fetchDeviceEvents(numericId: number): Promise<DeviceEventItem[]> {
-    const events = await devicesApi.getEvents(numericId)
-    const rows = Array.isArray(events) ? events : []
+    const res = await devicesApi.getEvents(numericId, { page: 1, size: 50 })
+    const rows = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : []
     eventsByDevice.value[numericId] = rows
     return rows
   }
@@ -322,6 +352,7 @@ export const useDevices = defineStore('devices', () => {
     connPort?: number | null
     connUsername?: string
     connPassword?: string
+    teleopKey?: string | null
     cfg?: DevCfg
   }): Promise<Device> {
     const created = await devicesApi.create({
@@ -339,13 +370,15 @@ export const useDevices = defineStore('devices', () => {
       conn_port: x.connPort ?? null,
       conn_username: x.connUsername || null,
       conn_password: x.connPassword || null,
+      teleop_key: x.teleopKey || null,
       config: x.cfg ? { ...x.cfg } : undefined,
     })
     const mapped = mapApiDevice(created)
     list.value.unshift(mapped)
     deviceTotal.value += 1
-    // 刷新工位挂载设备计数
+    // 刷新工位挂载设备计数与遥操作绑定关系
     fetchStations().catch(() => {})
+    if (x.teleopKey) fetchTeleopOptions().catch(() => {})
     return mapped
   }
 
@@ -358,6 +391,7 @@ export const useDevices = defineStore('devices', () => {
     const idx = list.value.findIndex((x) => x.numericId === d.numericId)
     if (idx >= 0) list.value[idx] = mapped
     fetchStations().catch(() => {})
+    if ('teleop_key' in payload) fetchTeleopOptions().catch(() => {})
     return mapped
   }
 
@@ -407,6 +441,7 @@ export const useDevices = defineStore('devices', () => {
     stations.value = []
     kits.value = []
     types.value = []
+    teleopOptions.value = []
     eventsByDevice.value = {}
   }
 
@@ -432,10 +467,13 @@ export const useDevices = defineStore('devices', () => {
     stations,
     kits,
     types,
+    teleopOptions,
     eventsByDevice,
     loading,
     loadingStations,
+    loadingTeleopOptions,
     typeMeta,
+    teleopLabel,
     byId,
     add,
     updateDevice,
@@ -447,6 +485,7 @@ export const useDevices = defineStore('devices', () => {
     fetchAll,
     fetchDevices,
     fetchStations,
+    fetchTeleopOptions,
     fetchDeviceDetail,
     fetchDeviceEvents,
     createStation,

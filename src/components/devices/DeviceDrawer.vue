@@ -27,6 +27,54 @@ const allEvents = computed(() => (d.value ? store.eventsByDevice[d.value.numeric
 const maintEvents = computed(() => allEvents.value.filter((e) => e.event_type !== 'fault'))
 const faultEvents = computed(() => allEvents.value.filter((e) => e.event_type === 'fault'))
 
+const EVENT_TYPE_LABEL: Record<string, string> = {
+  fault: '故障登记',
+  maint: '转入维护',
+  recover: '恢复上线',
+  calib: '完成标定',
+  config: '修改采集参数',
+}
+
+function eventTitle(e: { title?: string | null; event_type: string }) {
+  return e.title || EVENT_TYPE_LABEL[e.event_type] || e.event_type
+}
+
+function faultSeverityLabel(f: { severity?: string | null; event_level?: string | null }) {
+  return (f.severity || f.event_level) === 'severe' ? '严重' : '一般'
+}
+
+const REALTIME_LABEL_MAP: Record<string, { label: string; unit?: string }> = {
+  battery: { label: '电量', unit: '%' },
+  battery_pct: { label: '电量', unit: '%' },
+  latency_ms: { label: '延迟', unit: 'ms' },
+  age_ms: { label: '数据延迟', unit: 'ms' },
+  sd_free_gb: { label: 'SD 剩余', unit: 'GB' },
+  disk_free_gb: { label: '磁盘剩余', unit: 'GB' },
+  temp_c: { label: '温度', unit: '°C' },
+  temperature: { label: '温度', unit: '°C' },
+  fps: { label: '帧率', unit: 'fps' },
+  dropped_frames: { label: '丢帧' },
+}
+
+const realtimeEntries = computed(() => {
+  const rt = d.value?.realtime
+  if (!rt || typeof rt !== 'object') return []
+  return Object.entries(rt)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .map(([k, v]) => {
+      const meta = REALTIME_LABEL_MAP[k]
+      const valText =
+        typeof v === 'boolean'
+          ? v ? '是' : '否'
+          : typeof v === 'object'
+            ? JSON.stringify(v)
+            : meta?.unit && !String(v).includes(meta.unit)
+              ? `${v} ${meta.unit}`
+              : String(v)
+      return { key: k, label: meta?.label || k, value: valText }
+    })
+})
+
 async function refreshDetailAndEvents() {
   if (!d.value) return
   loadingEvents.value = true
@@ -34,6 +82,7 @@ async function refreshDetailAndEvents() {
     await Promise.allSettled([
       store.fetchDeviceDetail(d.value.numericId),
       store.fetchDeviceEvents(d.value.numericId),
+      ...(store.teleopOptions.length ? [] : [store.fetchTeleopOptions()]),
     ])
   } finally {
     loadingEvents.value = false
@@ -117,10 +166,26 @@ async function act(a: 'maint' | 'up') {
       </div>
     </template>
     <div v-if="d && typeInfo" style="display:flex;flex-direction:column;gap:20px">
+      <a-alert
+        v-if="d.statusNote"
+        :type="d.st === 'fault' ? 'error' : d.st === 'online' ? 'info' : 'warning'"
+        show-icon
+        :message="d.statusNote"
+      />
+
       <dl class="kv">
         <dt>设备类型</dt><dd>{{ d.type }}</dd>
         <dt>所属工位</dt><dd>{{ d.station || '—' }}</dd>
         <dt>安装位置</dt><dd>{{ d.loc || '—' }}</dd>
+        <dt>遥操作映射</dt>
+        <dd>
+          <div v-if="d.teleopKey" class="row wrap" style="gap:6px">
+            <span>{{ store.teleopLabel(d.teleopKey) }}</span>
+            <span class="tag mono">{{ d.teleopKey }}</span>
+            <span class="tag info">状态实时联动</span>
+          </div>
+          <span v-else class="muted">未关联</span>
+        </dd>
         <dt>品牌型号</dt><dd>{{ [d.vendor, d.model].filter(Boolean).join(' · ') || '—' }}</dd>
         <dt>序列号</dt><dd class="mono">{{ d.serialNo || '—' }}</dd>
         <dt>固件信息</dt><dd class="mono">{{ [d.fw, d.fwType, d.fwModel].filter(Boolean).join(' · ') || '—' }}</dd>
@@ -130,6 +195,16 @@ async function act(a: 'maint' | 'up') {
         <dt>当前占用</dt><dd>{{ occ ? '采集任务 ' + occ : '空闲' }}</dd>
         <dt>更新时间</dt><dd class="mono">{{ d.updatedAt || '—' }}</dd>
       </dl>
+
+      <div v-if="realtimeEntries.length">
+        <h3 style="font-size:15px;font-weight:600;margin-bottom:10px">实时遥测</h3>
+        <div class="dev-rt-grid">
+          <div v-for="item in realtimeEntries" :key="item.key" class="dev-rt-cell">
+            <span class="muted dev-rt-k">{{ item.label }}</span>
+            <b class="mono dev-rt-v">{{ item.value }}</b>
+          </div>
+        </div>
+      </div>
 
       <div>
         <h3 style="font-size:15px;font-weight:600;margin-bottom:10px">标定状态</h3>
@@ -147,7 +222,7 @@ async function act(a: 'maint' | 'up') {
           <div v-for="e in maintEvents" :key="e.id" class="li" style="align-items:flex-start">
             <span class="mono muted" style="width:110px;flex:none;font-size:12px">{{ fmtTime(e.created_at) }}</span>
             <span class="grow">
-              <span class="tt" style="display:block">{{ e.title }}</span>
+              <span class="tt" style="display:block">{{ eventTitle(e) }}</span>
               <span v-if="e.description" class="ss">{{ e.description }}</span>
             </span>
             <span class="muted">{{ e.operator_name || '—' }}</span>
@@ -163,8 +238,8 @@ async function act(a: 'maint' | 'up') {
           <div v-for="f in faultEvents" :key="f.id" class="li" style="align-items:flex-start">
             <span class="alert-ico crit"><AppIcon name="alert" size="sm" /></span>
             <span class="grow">
-              <span class="tt" style="display:block;white-space:normal">{{ f.description || f.title }}</span>
-              <span class="ss">{{ fmtTime(f.created_at) }} · {{ f.event_level === 'severe' ? '严重' : '一般' }} · {{ f.operator_name || '—' }}</span>
+              <span class="tt" style="display:block;white-space:normal">{{ f.description || eventTitle(f) }}</span>
+              <span class="ss">{{ fmtTime(f.created_at) }} · {{ faultSeverityLabel(f) }} · {{ f.operator_name || '—' }}</span>
             </span>
           </div>
         </div>
@@ -186,3 +261,28 @@ async function act(a: 'maint' | 'up') {
 
   <FaultDialog :open="faultOpen" :dev-id="props.id" @close="faultOpen = false" @done="refreshDetailAndEvents" />
 </template>
+
+<style scoped>
+.dev-rt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
+}
+.dev-rt-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.dev-rt-k {
+  font-size: 11.5px;
+}
+.dev-rt-v {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+</style>

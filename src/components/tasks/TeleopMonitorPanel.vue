@@ -3,16 +3,18 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import type { TeleopArmItem, TeleopDeviceItem, TeleopMonitorOut } from '@/api'
+import type { TeleopArmItem, TeleopDeviceItem, TeleopMonitorOut, TeleopProcessItem } from '@/api'
 
 const props = withDefaults(
   defineProps<{
     monitor: TeleopMonitorOut | null
+    processes?: TeleopProcessItem[]
     loading?: boolean
     compact?: boolean
     streamActive?: boolean
   }>(),
   {
+    processes: () => [],
     loading: false,
     compact: false,
     streamActive: true,
@@ -25,6 +27,8 @@ const streamNonce = ref(0)
 const streamFailed = ref(false)
 
 const online = computed(() => Boolean(props.monitor?.online))
+const gatewayOk = computed(() => props.monitor?.gateway_ok !== false)
+const paused = computed(() => Boolean(props.monitor?.paused || props.monitor?.loop_state === 'PAUSED'))
 const reportedAge = computed(() => props.monitor?.reported_age_s)
 const ageIsStale = computed(() => reportedAge.value != null && reportedAge.value > 5)
 
@@ -109,18 +113,26 @@ const deviceCols = [
 <template>
   <div class="tlp-panel" :class="{ compact }">
     <a-alert
+      v-if="monitor && !gatewayOk"
+      type="warning"
+      show-icon
+      message="平台消息网关异常，暂无法接收控制程序上报，当前离线状态仅供参考"
+    />
+    <a-alert
       v-if="monitor?.error"
       type="error"
       show-icon
       :message="`控制程序报错：${monitor.error}`"
-      style="margin-bottom:10px"
     />
 
     <!-- 顶部状态概览条 -->
     <div class="tlp-strip">
       <div class="tlp-strip-item">
         <span class="muted">控制程序</span>
-        <StatusBadge :kind="online ? 'good' : ''" :text="online ? '在线' : '离线'" />
+        <a-tooltip v-if="monitor && !gatewayOk" title="平台消息网关异常，暂无法接收控制程序上报">
+          <StatusBadge kind="warn" text="网关异常" />
+        </a-tooltip>
+        <StatusBadge v-else :kind="online ? 'good' : ''" :text="online ? '在线' : '离线'" />
       </div>
       <div class="tlp-strip-item">
         <span class="muted">最近上报</span>
@@ -130,8 +142,14 @@ const deviceCols = [
       </div>
       <div class="tlp-strip-item">
         <span class="muted">遥操作状态</span>
+        <a-tooltip
+          v-if="online && paused"
+          :title="monitor?.session_label ? `会话：${monitor.session_label}（控制环已暂停）` : '控制环处于暂停态'"
+        >
+          <StatusBadge kind="warn" text="已暂停" />
+        </a-tooltip>
         <StatusBadge
-          v-if="online && (monitor?.session_label || monitor?.session_state)"
+          v-else-if="online && (monitor?.session_label || monitor?.session_state)"
           kind="info"
           :text="monitor.session_label || monitor.session_state || '—'"
         />
@@ -150,13 +168,49 @@ const deviceCols = [
         />
         <span v-else class="muted">—</span>
       </div>
+      <div v-if="online && monitor?.max_age_ms != null" class="tlp-strip-item">
+        <span class="muted">最大延迟</span>
+        <b
+          class="mono"
+          :style="monitor.max_age_ms > 200 ? 'color:var(--warn)' : ''"
+        >
+          {{ Math.round(monitor.max_age_ms) }} ms
+        </b>
+      </div>
+    </div>
+
+    <!-- 算法侧程序状态条 -->
+    <div v-if="processes.length" class="tlp-proc-bar">
+      <div class="tlp-proc-label">
+        <span class="muted">算法侧程序</span>
+        <a-tooltip title="向进程管理程序查询；仅识别由其启动的程序，手工启动的显示未运行">
+          <span class="tlp-tip-trigger"><AppIcon name="info" size="sm" /></span>
+        </a-tooltip>
+      </div>
+      <div class="tlp-proc-list">
+        <a-tooltip v-for="proc in processes" :key="proc.name">
+          <template #title>
+            <div class="tlp-proc-tip">
+              <div>程序标识：<span class="mono">{{ proc.name }}</span></div>
+              <div v-if="proc.pid != null">PID：<span class="mono">{{ proc.pid }}</span></div>
+              <div v-if="proc.log_path">日志：<span class="mono">{{ proc.log_path }}</span></div>
+            </div>
+          </template>
+          <span class="tlp-proc-item" :class="{ running: proc.running }">
+            <span class="dot-s" :class="proc.running ? 'good' : ''" />
+            <span class="tlp-proc-name">{{ proc.label || proc.name }}</span>
+            <span class="tlp-proc-state">{{ proc.running ? '运行中' : '未运行' }}</span>
+            <span v-if="proc.running && proc.pid != null" class="mono muted tlp-proc-pid">PID {{ proc.pid }}</span>
+          </span>
+        </a-tooltip>
+      </div>
     </div>
 
     <a-spin :spinning="loading && !monitor">
       <EmptyState
         v-if="!monitor || !online"
         icon="cpu"
-        :title="!monitor ? '等待遥操作状态上报…' : '控制程序当前不在线'"
+        :title="!monitor ? '等待遥操作状态上报…' : !gatewayOk ? '消息网关异常，无法获取状态' : '控制程序当前不在线'"
       />
 
       <div v-else class="tlp-body" :class="{ 'tlp-compact': compact }">
@@ -318,6 +372,76 @@ const deviceCols = [
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.tlp-proc-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.tlp-proc-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.tlp-tip-trigger {
+  display: inline-flex;
+  align-items: center;
+  color: var(--faint);
+  cursor: help;
+}
+.tlp-tip-trigger:hover {
+  color: var(--muted);
+}
+.tlp-proc-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tlp-proc-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: default;
+  transition: border-color 0.15s ease;
+}
+.tlp-proc-item:hover {
+  border-color: var(--line-strong);
+}
+.tlp-proc-item.running {
+  color: var(--text);
+}
+.tlp-proc-name {
+  font-weight: 500;
+}
+.tlp-proc-state {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tlp-proc-item.running .tlp-proc-state {
+  color: var(--good);
+}
+.tlp-proc-pid {
+  font-size: 11.5px;
+  padding-left: 6px;
+  border-left: 1px solid var(--row-line);
+}
+.tlp-proc-tip {
+  font-size: 12px;
+  line-height: 1.6;
 }
 .tlp-rec-chip {
   display: inline-flex;

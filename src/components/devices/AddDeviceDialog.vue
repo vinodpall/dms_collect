@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { DEV_TYPES, TYPE_LABEL_TO_CODE, useDevices, type DevCfg } from '@/stores/devices'
+import { DEV_TYPES, TYPE_CODE_TO_LABEL, TYPE_LABEL_TO_CODE, useDevices, type DevCfg } from '@/stores/devices'
 import { toast } from '@/composables/toast'
 
 const props = defineProps<{ open: boolean }>()
@@ -21,6 +21,7 @@ const f = reactive({
   name: '',
   typeCode: undefined as string | undefined,
   stationId: undefined as number | undefined,
+  teleopKey: undefined as string | undefined,
   loc: '',
   model: '',
   vendor: '',
@@ -37,6 +38,46 @@ const f = reactive({
 
 const meta = computed(() => (f.typeCode ? store.typeMeta(f.typeCode) : null))
 
+const teleopSelectOpts = computed(() => {
+  const curType = f.typeCode || ''
+  return store.teleopOptions
+    .slice()
+    .sort((a, b) => {
+      const am = curType && a.device_type === curType ? 0 : 1
+      const bm = curType && b.device_type === curType ? 0 : 1
+      if (am !== bm) return am - bm
+      return a.name.localeCompare(b.name, 'zh')
+    })
+    .map((opt) => ({
+      value: opt.key,
+      label: `${opt.name} (${opt.key})`,
+      opt,
+    }))
+})
+
+const selectedTeleopOpt = computed(() =>
+  f.teleopKey ? store.teleopOptions.find((x) => x.key === f.teleopKey) || null : null
+)
+
+const teleopOccupiedWarning = computed(() => {
+  const opt = selectedTeleopOpt.value
+  if (!opt || opt.device_id == null) return ''
+  return `当前已被「${opt.device_name || '#' + opt.device_id}」占用，保存将尝试改绑或被后端拦截，请确认后再提交`
+})
+
+function filterTeleopOpt(input: string, option: any) {
+  const q = input.trim().toLowerCase()
+  if (!q) return true
+  const opt = option?.opt
+  return [option?.label, opt?.name, opt?.key, opt?.device_name]
+    .filter(Boolean)
+    .some((x) => String(x).toLowerCase().includes(q))
+}
+
+function teleopTypeText(code: string) {
+  return TYPE_CODE_TO_LABEL[code] || code
+}
+
 watch(
   () => f.typeCode,
   (code) => {
@@ -51,6 +92,7 @@ watch(
         name: '',
         typeCode: undefined,
         stationId: store.stations[0]?.id,
+        teleopKey: undefined,
         loc: '',
         model: '',
         vendor: '',
@@ -64,6 +106,7 @@ watch(
         connPassword: '',
         e: { name: '', type: '', station: '' },
       })
+      store.fetchTeleopOptions().catch(() => {})
     }
   }
 )
@@ -81,6 +124,7 @@ async function submit() {
       name: n,
       typeCode: f.typeCode!,
       stationId: f.stationId!,
+      teleopKey: f.teleopKey || null,
       loc: f.loc.trim() || undefined,
       model: f.model.trim() || undefined,
       vendor: f.vendor.trim() || undefined,
@@ -139,6 +183,37 @@ async function submit() {
         <a-form-item label="设备型号"><a-input v-model:value="f.model" placeholder="可选" :maxlength="64" /></a-form-item>
         <a-form-item label="生产厂商"><a-input v-model:value="f.vendor" placeholder="可选" :maxlength="64" /></a-form-item>
       </div>
+      <a-form-item
+        label="对应遥操作设备"
+        :validate-status="teleopOccupiedWarning ? 'warning' : undefined"
+        :help="teleopOccupiedWarning || undefined"
+        :extra="!teleopOccupiedWarning ? '可选；绑定后设备在线状态将按遥操作控制程序上报自动计算' : undefined"
+      >
+        <a-select
+          v-model:value="f.teleopKey"
+          allow-clear
+          show-search
+          option-label-prop="label"
+          :loading="store.loadingTeleopOptions"
+          :options="teleopSelectOpts"
+          :filter-option="filterTeleopOpt"
+          placeholder="请选择对应的遥操作设备（可留空）"
+          not-found-content="暂无可选的遥操作设备"
+        >
+          <template #option="{ opt }">
+            <div class="tlp-opt-row">
+              <div class="tlp-opt-main">
+                <span class="tlp-opt-name">{{ opt.name }}</span>
+                <span class="mono muted tlp-opt-key">{{ opt.key }}</span>
+                <span class="tag tlp-opt-type">{{ teleopTypeText(opt.device_type) }}</span>
+              </div>
+              <span v-if="opt.device_id != null" class="tag warn tlp-opt-bound">
+                已绑定：{{ opt.device_name || `#${opt.device_id}` }}
+              </span>
+            </div>
+          </template>
+        </a-select>
+      </a-form-item>
 
       <div class="label-row">固件与网络连接</div>
       <div class="three">
@@ -175,5 +250,10 @@ async function submit() {
 .label-row { font-weight: 600; margin: 12px 0 8px; font-size: 13.5px; color: var(--text); }
 .label-row.first { margin-top: 2px; }
 .label-row .muted { font-weight: 400; font-size: 12px; margin-left: 6px; }
+.tlp-opt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.tlp-opt-main { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.tlp-opt-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tlp-opt-key { font-size: 11.5px; flex: none; }
+.tlp-opt-type, .tlp-opt-bound { font-size: 11px; height: 20px; padding: 0 6px; flex: none; }
 :deep(.mb-0.ant-form-item) { margin-bottom: 0 !important; }
 </style>

@@ -14,6 +14,7 @@ import {
   type CollectTaskLogItem,
   type TaskRecordingItem,
   type TeleopMonitorOut,
+  type TeleopProcessItem,
 } from '@/api'
 import { TASK_ST } from '@/constants'
 import { TASK_ACTION_META, taskCountSummary, getTaskEnvSnapshot, removeTaskEnvSnapshot } from '@/stores/tasks'
@@ -25,6 +26,7 @@ import { toast } from '@/composables/toast'
 const props = defineProps<{
   taskId: number | null
   monitor: TeleopMonitorOut | null
+  processes?: TeleopProcessItem[]
   runningTask: CollectTaskItem | null
 }>()
 
@@ -473,6 +475,7 @@ const recCols = [
             </div>
             <TeleopControlPanel
               :monitor="monitor"
+              :processes="processes"
               :running-task="detail.status === 'running' ? detail : runningTask"
               compact
               @refresh-monitor="emit('refreshMonitor')"

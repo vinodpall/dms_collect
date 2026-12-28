@@ -12,6 +12,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import EpisodeDrawer from '@/components/tasks/EpisodeDrawer.vue'
 import TeleopMonitorPanel from '@/components/tasks/TeleopMonitorPanel.vue'
+import TeleopDebugDrawer from '@/components/tasks/TeleopDebugDrawer.vue'
 import {
   conveyorApi,
   episodesApi,
@@ -21,6 +22,7 @@ import {
   type MonitorStreamItem,
   type StationItem,
   type TeleopMonitorOut,
+  type TeleopProcessItem,
 } from '@/api'
 import { cfgText, DV_ST, useDevices, type Device } from '@/stores/devices'
 
@@ -35,6 +37,8 @@ const conveyor = ref<ConveyorStatusOut | null>(null)
 const recentEpisodes = ref<EpisodeListItem[]>([])
 const liveStreams = ref<MonitorStreamItem[]>([])
 const teleopMonitor = ref<TeleopMonitorOut | null>(null)
+const teleopProcesses = ref<TeleopProcessItem[]>([])
+const debugDrawerOpen = ref(false)
 const activeEpisodeId = ref<number | null>(null)
 
 let slowTimer: ReturnType<typeof setInterval> | undefined
@@ -46,6 +50,12 @@ async function refreshLive() {
       .getMonitor()
       .then((res) => {
         if (res) teleopMonitor.value = res
+      })
+      .catch(() => {}),
+    teleopApi
+      .getProcesses()
+      .then((res) => {
+        if (Array.isArray(res)) teleopProcesses.value = res
       })
       .catch(() => {}),
     teleopApi
@@ -158,6 +168,10 @@ const streamSummary = computed(() => {
   const count = liveStreams.value.length
   if (recording) return teleopMonitor.value?.capture_label || '录制中'
   if (count > 0) return `${count} 路推流`
+  if (teleopMonitor.value?.gateway_ok === false) return '网关异常'
+  if (teleopMonitor.value?.online && (teleopMonitor.value?.paused || teleopMonitor.value?.loop_state === 'PAUSED')) {
+    return '遥操作已暂停'
+  }
   return teleopMonitor.value?.online ? '遥操作在线' : '待机巡检'
 })
 
@@ -222,9 +236,16 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
         <h2>遥操作实时状态</h2>
         <span v-if="teleopMonitor?.online && teleopMonitor.control_enabled" class="tag info">支持平台控制</span>
       </div>
+      <a-button size="small" @click="debugDrawerOpen = true">
+        <AppIcon name="activity" size="sm" />调试信息
+      </a-button>
     </div>
     <div class="card-body" style="padding:0 16px 14px">
-      <TeleopMonitorPanel :monitor="teleopMonitor" :loading="loading && !teleopMonitor" />
+      <TeleopMonitorPanel
+        :monitor="teleopMonitor"
+        :processes="teleopProcesses"
+        :loading="loading && !teleopMonitor"
+      />
     </div>
   </div>
 
@@ -239,7 +260,10 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
             <span v-if="activeStationStream.station_id == null" class="tag">遥操作流</span>
           </div>
           <div class="row" style="gap:10px">
-            <span class="muted" style="font-size:12.5px">同步偏差 <b class="mono">{{ activeStationStream.sync_offset_ms }} ms</b></span>
+            <span class="muted" style="font-size:12.5px">
+              同步偏差
+              <b class="mono">{{ activeStationStream.sync_offset_ms != null ? `${Math.round(activeStationStream.sync_offset_ms)} ms` : '—' }}</b>
+            </span>
             <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
               <a-radio-button value="grid22">四宫格</a-radio-button>
               <a-radio-button value="pip">主辅画中画</a-radio-button>
@@ -297,7 +321,12 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
                   </div>
                   <div class="row" style="gap:6px">
                     <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
-                    <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
+                    <a-tooltip v-if="d.statusNote" :title="d.statusNote">
+                      <span class="st-dev-st-tip">
+                        <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
+                      </span>
+                    </a-tooltip>
+                    <StatusBadge v-else :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
                   </div>
                 </div>
               </div>
@@ -349,9 +378,14 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
   </div>
 
   <EpisodeDrawer :episode-id="activeEpisodeId" @close="activeEpisodeId = null" />
+  <TeleopDebugDrawer :open="debugDrawerOpen" @close="debugDrawerOpen = false" />
 </template>
 
 <style scoped>
+.st-dev-st-tip {
+  display: inline-flex;
+  cursor: help;
+}
 .mon-kpis .kpi {
   padding: 16px 20px;
 }

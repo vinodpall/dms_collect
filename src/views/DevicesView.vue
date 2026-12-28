@@ -59,7 +59,7 @@ const rows = computed(() => {
       (st.station === 'all' || String(d.stationId) === st.station) &&
       (st.type === 'all' || d.typeCode === st.type || d.type === st.type) &&
       (st.cal === 'all' || (st.cal === 'yes') === !!d.calib) &&
-      (!q || [d.id, d.name, d.loc, d.type, d.station, d.model, d.serialNo].some((x) => (x || '').toLowerCase().includes(q)))
+      (!q || [d.id, d.name, d.loc, d.type, d.station, d.model, d.serialNo, d.teleopKey, d.statusNote].some((x) => (x || '').toLowerCase().includes(q)))
   )
   return out.slice().sort((a, b) => String(a.id || '').localeCompare(String(b.id || ''), 'zh'))
 })
@@ -79,7 +79,7 @@ const columns = computed(() => [
   { title: '型号', key: 'model', ellipsis: true },
   { title: '所属工位', dataIndex: 'station', key: 'station', ellipsis: true },
   { title: '位置', key: 'loc', width: 92, ellipsis: true },
-  { title: '状态', key: 'st', width: 80, align: 'center' as const },
+  { title: '状态', key: 'st', width: 98, align: 'center' as const },
   { title: '标定', key: 'calib', width: 106, align: 'center' as const },
   { title: '当前占用', key: 'occ', width: 86, ellipsis: true },
   { title: '固件', key: 'fw', width: 78, ellipsis: true },
@@ -122,7 +122,7 @@ function formatTime(raw: string | null) {
 
 onMounted(async () => {
   try {
-    await store.fetchAll()
+    await Promise.all([store.fetchAll(), store.fetchTeleopOptions().catch(() => {})])
   } catch (err: any) {
     toast('加载设备与工位数据失败：' + (err?.message || '网络异常'), { type: 'crit' })
   }
@@ -353,7 +353,15 @@ async function saveStation() {
         <template #bodyCell="{ column, record, index }">
           <span v-if="column.key === 'seq'" class="num muted">{{ (st.page - 1) * devicePageSize + index + 1 }}</span>
           <span v-else-if="column.key === 'code'" class="mono muted cell-ellipsis" :title="record.id">{{ record.id }}</span>
-          <span v-else-if="column.key === 'name'" class="cell-ellipsis" :title="record.name">{{ record.name }}</span>
+          <span v-else-if="column.key === 'name'" class="dev-name-cell">
+            <span class="cell-ellipsis" :title="record.name">{{ record.name }}</span>
+            <a-tooltip
+              v-if="record.teleopKey"
+              :title="`已关联遥操作设备：${store.teleopLabel(record.teleopKey)} (${record.teleopKey})`"
+            >
+              <span class="dev-link-ico"><AppIcon name="link" size="sm" /></span>
+            </a-tooltip>
+          </span>
           <span v-else-if="column.key === 'model'" class="muted cell-ellipsis" :title="record.model || ''">{{ record.model || '—' }}</span>
           <span v-else-if="column.key === 'station'" class="cell-ellipsis" :title="record.station || ''">{{ record.station || '—' }}</span>
           <span v-else-if="column.key === 'loc'" class="muted cell-ellipsis" :title="record.loc || ''">{{ record.loc || '—' }}</span>
@@ -365,11 +373,22 @@ async function saveStation() {
           <span v-else-if="column.key === 'occ'" class="cell-ellipsis" :class="record.occupiedTaskCode ? 'mono' : 'muted'" :title="record.occupiedTaskCode || '空闲'">
             {{ record.occupiedTaskCode || '空闲' }}
           </span>
-          <StatusBadge
-            v-else-if="column.key === 'st'"
-            :kind="DV_ST[record.st as DevStatus][0]"
-            :text="DV_ST[record.st as DevStatus][1]"
-          />
+          <template v-else-if="column.key === 'st'">
+            <a-tooltip v-if="record.statusNote" :title="record.statusNote">
+              <span class="dev-st-tip">
+                <StatusBadge
+                  :kind="DV_ST[record.st as DevStatus][0]"
+                  :text="DV_ST[record.st as DevStatus][1]"
+                />
+                <AppIcon name="info" size="sm" class="dev-st-ico" />
+              </span>
+            </a-tooltip>
+            <StatusBadge
+              v-else
+              :kind="DV_ST[record.st as DevStatus][0]"
+              :text="DV_ST[record.st as DevStatus][1]"
+            />
+          </template>
           <span v-else-if="column.key === 'fw'" class="mono muted cell-ellipsis" :title="record.fw || ''">{{ record.fw || '—' }}</span>
           <div v-else-if="column.key === 'act'" class="act-links">
             <a-button size="small" type="link" @click="drawerId = record.id">详情</a-button>
@@ -792,6 +811,38 @@ async function saveStation() {
   color: var(--muted, #B6CADC);
   margin-left: 6px;
   font-weight: 400;
+}
+.dev-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+.dev-name-cell .cell-ellipsis {
+  width: auto;
+  min-width: 0;
+}
+.dev-link-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-text);
+  flex: none;
+  cursor: help;
+}
+.dev-st-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: help;
+}
+.dev-st-ico {
+  color: var(--faint);
+  flex: none;
+  transition: color 0.15s ease;
+}
+.dev-st-tip:hover .dev-st-ico {
+  color: var(--muted);
 }
 @media (max-width: 640px) {
   .stations-grid {
