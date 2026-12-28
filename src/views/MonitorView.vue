@@ -6,7 +6,6 @@
  * - 工位、传感器台账、产线辊道与最近入库流水：10s 低频刷新
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -24,10 +23,7 @@ import {
   type TeleopMonitorOut,
 } from '@/api'
 import { cfgText, DV_ST, useDevices, type Device } from '@/stores/devices'
-import { useSession } from '@/stores/session'
 
-const router = useRouter()
-const session = useSession()
 const devicesStore = useDevices()
 
 const loading = ref(false)
@@ -81,10 +77,10 @@ async function refreshStatic() {
   ])
 }
 
-async function refreshMonitor(silent = false) {
-  if (!silent) loading.value = true
+async function refreshMonitor() {
+  loading.value = true
   await Promise.allSettled([refreshLive(), refreshStatic()])
-  if (!silent) loading.value = false
+  loading.value = false
 }
 
 onMounted(() => {
@@ -151,45 +147,19 @@ const onlineStationCount = computed(() => stations.value.filter((s) => s.is_onli
 const readyDeviceCount = computed(() => devicesStore.list.filter((d) => d.st === 'online' && !!d.calib).length)
 const conveyorSummary = computed(() => {
   const c = conveyor.value
-  if (!c || !c.online) return { text: c?.link === 'disabled' ? '未启用' : '离线', sub: c?.link_text || 'PLC 控制器未连接', kind: 'warn' as const }
-  if (c.estop) return { text: '急停锁定', sub: '需现场物理复位后启动', kind: 'crit' as const }
-  if (c.running) return { text: '运行中', sub: c.sensor_triggered ? '光电：物料到位' : '光电：畅通无遮挡', kind: 'good' as const }
-  return { text: '待机停止', sub: c.photo_stop_enabled ? `光电停车已开 (${c.sensor_delay_ms} ms)` : '控制器在线就绪', kind: 'info' as const }
+  if (!c || !c.online) return c?.link === 'disabled' ? '未启用' : '离线'
+  if (c.estop) return '急停锁定'
+  if (c.running) return '运行中'
+  return '待机停止'
 })
 
 const streamSummary = computed(() => {
   const recording = Boolean(teleopMonitor.value?.recording)
   const count = liveStreams.value.length
-  if (recording) {
-    return {
-      text: teleopMonitor.value?.capture_label || '录制中',
-      sub: count ? `${count} 路活跃推流 · 遥操作录制中` : '遥操作正在录制',
-      kind: 'good' as const,
-      live: true,
-    }
-  }
-  if (count > 0) {
-    return {
-      text: `${count} 路推流`,
-      sub: '实时接收多模态遥测流',
-      kind: 'good' as const,
-      live: true,
-    }
-  }
-  return {
-    text: teleopMonitor.value?.online ? '遥操作在线' : '待机巡检',
-    sub: teleopMonitor.value?.online
-      ? (teleopMonitor.value.session_label || '控制程序在线 · 未录制')
-      : '非采集时段 · 处于工位待机巡检态',
-    kind: teleopMonitor.value?.online ? ('info' as const) : ('' as const),
-    live: false,
-  }
+  if (recording) return teleopMonitor.value?.capture_label || '录制中'
+  if (count > 0) return `${count} 路推流`
+  return teleopMonitor.value?.online ? '遥操作在线' : '待机巡检'
 })
-
-/* 待排查硬件列表 */
-const attentionDevices = computed(() =>
-  devicesStore.list.filter((d) => d.st === 'fault' || d.st === 'offline' || (d.st === 'online' && !d.calib)),
-)
 
 function fmtTime(iso: string | null | undefined): string {
   if (!iso) return '—'
@@ -220,9 +190,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
       <AppIcon :name="autoRefresh ? 'pause' : 'play'" size="sm" />
       <span>{{ autoRefresh ? '自动巡检中' : '已暂停巡检' }}</span>
     </a-button>
-    <a-button :loading="loading" @click="refreshMonitor(false)">
-      <AppIcon name="refresh" size="sm" />刷新
-    </a-button>
   </PageHead>
 
   <!-- 顶部硬件链路状态概览 -->
@@ -230,38 +197,21 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
     <div class="card kpi" style="cursor:default">
       <span class="k">采集工位在线</span>
       <span class="v num">{{ onlineStationCount }}<small>/ {{ stations.length }} 个</small></span>
-      <span class="d">
-        <span class="dot-s" :class="onlineStationCount > 0 ? 'good' : ''" />
-        {{ stations.length ? '边缘采集节点心跳巡检' : '暂未在设备管理中配置工位' }}
-      </span>
     </div>
 
     <div class="card kpi" style="cursor:default">
-      <span class="k">传感器就绪（在线且已标定）</span>
+      <span class="k">传感器就绪</span>
       <span class="v num">{{ readyDeviceCount }}<small>/ {{ devicesStore.list.length }} 台</small></span>
-      <span class="d">
-        <template v-if="attentionDevices.length">
-          <span class="dot-s warn" />{{ attentionDevices.length }} 台设备离线、故障或待标定
-        </template>
-        <template v-else>所有已登记传感器均就绪</template>
-      </span>
     </div>
 
     <div class="card kpi" style="cursor:default">
       <span class="k">产线辊道控制器</span>
-      <span class="v">{{ conveyorSummary.text }}</span>
-      <span class="d">
-        <span class="dot-s" :class="conveyorSummary.kind" />{{ conveyorSummary.sub }}
-      </span>
+      <span class="v">{{ conveyorSummary }}</span>
     </div>
 
     <div class="card kpi" style="cursor:default">
       <span class="k">当前采集推流</span>
-      <span class="v">{{ streamSummary.text }}</span>
-      <span class="d">
-        <span class="dot-s" :class="[streamSummary.kind, { live: streamSummary.live }]" />
-        {{ streamSummary.sub }}
-      </span>
+      <span class="v">{{ streamSummary }}</span>
     </div>
   </div>
 
@@ -272,9 +222,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
         <h2>遥操作实时状态</h2>
         <span v-if="teleopMonitor?.online && teleopMonitor.control_enabled" class="tag info">支持平台控制</span>
       </div>
-      <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks' })">
-        前往采集任务 <AppIcon name="right" size="sm" />
-      </a-button>
     </div>
     <div class="card-body" style="padding:0 16px 14px">
       <TeleopMonitorPanel :monitor="teleopMonitor" :loading="loading && !teleopMonitor" />
@@ -320,9 +267,6 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
           <div>
             <h2>工位就绪与通道巡检</h2>
           </div>
-          <a-button v-if="session.allowed('devices')" size="small" type="text" @click="router.push({ name: 'devices' })">
-            管理工位与设备 <AppIcon name="right" size="sm" />
-          </a-button>
         </div>
 
         <div class="card-body">
@@ -373,42 +317,10 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
     </div>
 
     <div class="mon-side">
-      <!-- 硬件异常与采前检查提醒 -->
-      <div class="card">
-        <div class="card-head">
-          <div><h2>采前硬件巡检提醒</h2></div>
-          <StatusBadge :kind="attentionDevices.length ? 'warn' : 'good'" :text="attentionDevices.length ? `${attentionDevices.length} 项需关注` : '全部正常'" />
-        </div>
-        <div class="card-body">
-          <div v-if="attentionDevices.length" class="list-i">
-            <div v-for="d in attentionDevices.slice(0, 5)" :key="d.numericId" class="li">
-              <span class="alert-ico" :class="d.st === 'fault' ? 'crit' : 'warn'">
-                <AppIcon :name="d.st === 'fault' ? 'alert' : 'wrench'" size="sm" />
-              </span>
-              <span class="grow">
-                <span class="tt" style="display:block">{{ d.name }}（{{ d.station || '未分配工位' }}）</span>
-                <span class="ss">
-                  {{ d.st === 'fault' ? '设备上报故障，请排查连接或重启节点' : d.st === 'offline' ? '设备当前离线，无法参与采集' : '设备在线但尚未完成空间/内参标定' }}
-                </span>
-              </span>
-              <StatusBadge :kind="d.st === 'online' ? 'warn' : DV_ST[d.st][0]" :text="d.st === 'online' ? '待标定' : DV_ST[d.st][1]" />
-            </div>
-          </div>
-          <EmptyState
-            v-else
-            icon="check"
-            title="硬件状态良好"
-          />
-        </div>
-      </div>
-
       <!-- 最近归档录制数据质量速览 -->
       <div class="card">
         <div class="card-head">
           <div><h2>最近入库录制抽检</h2></div>
-          <a-button v-if="session.allowed('tasks')" size="small" type="text" @click="router.push({ name: 'tasks', query: { tab: 'hist' } })">
-            全部记录 <AppIcon name="right" size="sm" />
-          </a-button>
         </div>
         <div class="card-body">
           <div v-if="recentEpisodes.length" class="list-i mon-episodes">
@@ -440,6 +352,9 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 </template>
 
 <style scoped>
+.mon-kpis .kpi {
+  padding: 16px 20px;
+}
 .mon-kpis .v {
   font-size: 22px;
   line-height: 1.2;

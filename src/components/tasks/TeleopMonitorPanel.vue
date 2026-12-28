@@ -157,7 +157,6 @@ const deviceCols = [
         v-if="!monitor || !online"
         icon="cpu"
         :title="!monitor ? '等待遥操作状态上报…' : '控制程序当前不在线'"
-        desc="控制程序离线时无法获取实时画面、设备状态与双臂遥测数据"
       />
 
       <div v-else class="tlp-body" :class="{ 'tlp-compact': compact }">
