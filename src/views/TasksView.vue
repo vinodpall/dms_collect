@@ -166,7 +166,7 @@ async function refreshTaskArea() {
 }
 
 watch(
-  () => [taskQuery.status, taskQuery.sceneId, taskQuery.sort],
+  () => [taskQuery.status, taskQuery.sceneId],
   () => {
     taskQuery.page = 1
     if (tab.value === 'tasks') fetchTasks()
@@ -190,14 +190,26 @@ function onTaskTableChange(p: { current?: number }) {
   fetchTasks()
 }
 
+function handleImportMenu(info: { key: string | number }) {
+  if (!mayEdit.value) return
+  if (info.key === 'local') openLocalUploadDrawer()
+  else if (info.key === 'server') openServerImportDrawer()
+}
+
+function taskPct(record: CollectTaskItem): number {
+  const s = taskCountSummary(record)
+  if (!s.target) return 0
+  return Math.min(100, Math.round((s.recorded / s.target) * 100))
+}
+
 const taskCols = [
-  { title: '任务', key: 'name', width: 220, ellipsis: true },
-  { title: '场景 / 数据集', key: 'scene', width: 210, ellipsis: true },
-  { title: '操作员', key: 'operator', width: 100, ellipsis: true },
-  { title: '采集进度', key: 'progress', width: 132, align: 'right' as const },
+  { title: '任务', key: 'name', width: 250, ellipsis: true },
+  { title: '场景 / 数据集', key: 'scene', width: 220, ellipsis: true },
+  { title: '操作员', key: 'operator', width: 104, ellipsis: true },
+  { title: '采集进度', key: 'progress', width: 168 },
   { title: '状态', key: 'status', width: 100, align: 'center' as const },
-  { title: '最近更新', key: 'updated_at', width: 142, ellipsis: true },
-  { title: '操作', key: 'act', width: 170, align: 'center' as const },
+  { title: '更新时间', key: 'updated_at', width: 146, ellipsis: true },
+  { title: '操作', key: 'act', width: 148, align: 'center' as const },
 ]
 
 const taskCustomRow = (r: CollectTaskItem) => ({
@@ -269,7 +281,6 @@ const epQuery = reactive({
   source: 'all' as string,
   sceneId: 'all' as 'all' | number,
   verdict: 'all' as string,
-  hasPreview: 'all' as 'all' | 'true' | 'false',
   page: 1,
   size: 10,
 })
@@ -299,11 +310,6 @@ const EP_VERDICT_OPTS = [
   { value: 'warn', label: '警告' },
   { value: 'fail', label: '不通过' },
 ]
-const EP_PREVIEW_OPTS = [
-  { value: 'all', label: '全部预览状态' },
-  { value: 'true', label: '可播放' },
-  { value: 'false', label: '无预览' },
-]
 
 function epVerdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 'crit' | 'muted'; text: string } {
   if (v === 'ok') return { kind: 'good', text: '通过' }
@@ -313,12 +319,12 @@ function epVerdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' 
 }
 
 function fmtDurMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return '—'
+  if (ms === null || ms === undefined) return ''
   return `${(ms / 1000).toFixed(1)} s`
 }
 
 function fmtBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined) return '—'
+  if (bytes === null || bytes === undefined) return ''
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
@@ -326,7 +332,7 @@ function fmtBytes(bytes: number | null | undefined): string {
 }
 
 function fmtTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
+  if (!iso) return ''
   return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 16)
 }
 
@@ -340,7 +346,6 @@ async function fetchEpisodes() {
       source: epQuery.source === 'all' ? undefined : epQuery.source,
       scene_id: epQuery.sceneId === 'all' ? undefined : epQuery.sceneId,
       verdict: epQuery.verdict === 'all' ? undefined : epQuery.verdict,
-      has_preview: epQuery.hasPreview === 'all' ? undefined : epQuery.hasPreview === 'true',
     })
     epItems.value = Array.isArray(res?.items) ? res.items : []
     epTotal.value = res?.total ?? epItems.value.length
@@ -355,7 +360,7 @@ async function fetchEpisodes() {
 
 let epSearchTimer: ReturnType<typeof setTimeout> | null = null
 watch(
-  () => [epQuery.source, epQuery.sceneId, epQuery.verdict, epQuery.hasPreview],
+  () => [epQuery.source, epQuery.sceneId, epQuery.verdict],
   () => {
     epQuery.page = 1
     if (tab.value === 'hist') fetchEpisodes()
@@ -536,6 +541,7 @@ const showActiveControlBar = computed(() =>
   Boolean(
     tasksStore.runningTask ||
     teleopMonitor.value?.online ||
+    teleopMonitor.value?.control_enabled ||
     teleopMonitor.value?.gateway_ok === false ||
     teleopProcesses.value.some((p) => p.running),
   ),
@@ -578,30 +584,40 @@ const showActiveControlBar = computed(() =>
             @click="tab = 'imports'"
           >
             <AppIcon name="download" size="sm" />
-            <span>导入与预处理记录</span>
+            <span>导入记录</span>
           </button>
         </div>
       </div>
     </template>
-    <a-button :disabled="!mayEdit" :title="dis" @click="openLocalUploadDrawer">
-      <AppIcon name="layers" size="sm" />本地目录上传
-    </a-button>
-    <a-button :disabled="!mayEdit" :title="dis" @click="openServerImportDrawer">
-      <AppIcon name="drive" size="sm" />服务器目录导入
-    </a-button>
+
+    <a-dropdown :trigger="['click']" placement="bottomRight" :disabled="!mayEdit">
+      <a-button :disabled="!mayEdit" :title="dis">
+        <AppIcon name="download" size="sm" />离线导入<AppIcon name="down" size="sm" />
+      </a-button>
+      <template #overlay>
+        <a-menu @click="handleImportMenu">
+          <a-menu-item key="local">
+            <AppIcon name="layers" size="sm" />本地目录上传
+          </a-menu-item>
+          <a-menu-item key="server">
+            <AppIcon name="drive" size="sm" />服务器目录导入
+          </a-menu-item>
+        </a-menu>
+      </template>
+    </a-dropdown>
+
     <a-button type="primary" :disabled="!mayEdit" :title="dis" @click="openCreateTask">
       <AppIcon name="plus" size="sm" />新建任务
     </a-button>
   </PageHead>
 
-  <!-- TAB 1：采集任务（真实 /api/v1/collect/tasks） -->
+  <!-- TAB 1：采集任务 -->
   <template v-if="tab === 'tasks'">
     <div v-if="showActiveControlBar" class="tk-live-wrap">
       <TeleopControlPanel
         :monitor="teleopMonitor"
         :processes="teleopProcesses"
         :running-task="tasksStore.runningTask"
-        compact
         @refresh-monitor="fetchTeleopMonitor"
         @controlled="refreshTaskArea"
         @open-task="(id) => (ui.taskDrawerId = id)"
@@ -611,32 +627,23 @@ const showActiveControlBar = computed(() =>
     <div class="card">
       <div class="toolbar">
         <a-select v-model:value="taskQuery.status" style="width:128px" aria-label="状态" :options="TASK_STATUS_OPTS" />
-        <a-select v-model:value="taskQuery.sceneId" style="width:150px" aria-label="场景" :options="taskSceneOpts" />
-        <a-select
-          v-model:value="taskQuery.sort"
-          style="width:136px"
-          aria-label="排序"
-          :options="[
-            { value: 'updated_at', label: '最近更新' },
-            { value: 'created_at', label: '创建时间' },
-          ]"
-        />
+        <a-select v-model:value="taskQuery.sceneId" style="width:156px" aria-label="场景" :options="taskSceneOpts" />
         <a-input
           v-model:value="taskQuery.keyword"
           class="grow"
           allow-clear
-          placeholder="搜索任务名称、编号"
+          placeholder="搜索任务名称或编号"
           aria-label="搜索任务"
         >
           <template #prefix><AppIcon name="search" /></template>
         </a-input>
-        <a-badge :count="tasksStore.unassigned.length" :offset="[-4, 2]">
-          <a-button @click="openUnassigned()">
-            <AppIcon name="inbox" size="sm" />未归属录制
-          </a-button>
-        </a-badge>
-        <a-button :loading="tasksStore.loading" @click="refreshTaskArea">
-          <AppIcon name="refresh" size="sm" />刷新
+        <a-button
+          v-if="tasksStore.unassigned.length > 0"
+          @click="openUnassigned()"
+        >
+          <AppIcon name="inbox" size="sm" />
+          未归属录制
+          <span class="tk-unassigned-cnt num">{{ tasksStore.unassigned.length }}</span>
         </a-button>
       </div>
 
@@ -658,45 +665,66 @@ const showActiveControlBar = computed(() =>
         @change="onTaskTableChange as never"
       >
         <template #bodyCell="{ column, record }">
-          <div v-if="column.key === 'name'" class="cell-main">
-            <span class="row" style="gap:6px">
-              <span class="mono muted">{{ record.code || `#${record.id}` }}</span>
-              <span v-if="record.spec" class="tag">{{ record.spec }}</span>
-            </span>
-            <b :title="record.name" class="cell-ellipsis">{{ record.name }}</b>
-          </div>
-          <div v-else-if="column.key === 'scene'" class="cell-main">
-            <span class="cell-ellipsis" :title="record.scene_name || ''">{{ record.scene_name || `场景 #${record.scene_id}` }}</span>
-            <small class="muted cell-ellipsis" :title="record.dataset_name || ''">
-              {{ record.dataset_name || (record.dataset_id ? `数据集 #${record.dataset_id}` : '—') }}
+          <div v-if="column.key === 'name'" class="cell-main tk-name-cell">
+            <b class="tk-task-title cell-ellipsis" :title="record.name">{{ record.name }}</b>
+            <small class="mono muted cell-ellipsis">
+              {{ record.code || `#${record.id}` }}<template v-if="record.spec"> · 规格 {{ record.spec }}</template>
             </small>
           </div>
-          <span v-else-if="column.key === 'operator'" class="cell-ellipsis">{{ record.operator_name || '—' }}</span>
-          <div v-else-if="column.key === 'progress'" class="tk-prog-cell">
-            <span class="num">
-              <b>{{ taskCountSummary(record).recorded }}</b>
-              <span v-if="taskCountSummary(record).target" class="muted"> / {{ taskCountSummary(record).target }}</span>
-              <span v-else class="muted"> 条</span>
-            </span>
-            <small class="muted num">已入库 {{ taskCountSummary(record).imported }}</small>
+
+          <div v-else-if="column.key === 'scene'" class="cell-main">
+            <span class="cell-ellipsis" :title="record.scene_name || ''">{{ record.scene_name || `场景 #${record.scene_id}` }}</span>
+            <small
+              v-if="record.dataset_name || record.dataset_id"
+              class="muted cell-ellipsis"
+              :title="record.dataset_name || ''"
+            >
+              {{ record.dataset_name || `数据集 #${record.dataset_id}` }}
+            </small>
           </div>
+
+          <span v-else-if="column.key === 'operator'" class="cell-ellipsis">
+            {{ record.operator_name || '' }}
+          </span>
+
+          <div v-else-if="column.key === 'progress'" class="tk-prog-cell">
+            <div class="tk-prog-top">
+              <span class="num">
+                <b class="tk-prog-num">{{ taskCountSummary(record).recorded }}</b>
+                <span v-if="taskCountSummary(record).target" class="muted"> / {{ taskCountSummary(record).target }}</span>
+                <span v-else-if="taskCountSummary(record).recorded > 0" class="muted"> 条</span>
+              </span>
+              <span v-if="taskCountSummary(record).imported > 0" class="tk-prog-sub num">
+                已入库 {{ taskCountSummary(record).imported }}
+              </span>
+            </div>
+            <div v-if="taskCountSummary(record).target > 0" class="tk-prog-track" aria-hidden="true">
+              <div
+                class="tk-prog-fill"
+                :class="{ done: taskPct(record) >= 100 }"
+                :style="{ width: `${taskPct(record)}%` }"
+              />
+            </div>
+          </div>
+
           <StatusBadge
             v-else-if="column.key === 'status'"
             :kind="TASK_ST[record.status as TaskStatus]?.[0] || ''"
             :text="record.status_label || TASK_ST[record.status as TaskStatus]?.[1] || record.status"
           />
+
           <span v-else-if="column.key === 'updated_at'" class="muted num cell-ellipsis">
             {{ fmtTime(record.updated_at || record.created_at) }}
           </span>
-          <div v-else-if="column.key === 'act'" class="row" style="gap:4px;justify-content:center" @click.stop>
-            <a-button size="small" type="link" style="padding:0 4px" @click="ui.taskDrawerId = record.id">
+
+          <div v-else-if="column.key === 'act'" class="act-links" @click.stop>
+            <a-button size="small" type="link" @click="ui.taskDrawerId = record.id">
               详情
             </a-button>
             <a-button
               v-if="mayEdit && (record.status === 'draft' || record.status === 'ready')"
               size="small"
               type="link"
-              style="padding:0 4px"
               @click="openEditTask(record)"
             >
               编辑
@@ -705,7 +733,6 @@ const showActiveControlBar = computed(() =>
               v-if="mayEdit && quickAction(record)"
               size="small"
               type="link"
-              style="padding:0 4px"
               :loading="rowActionBusy === `${record.id}:${quickAction(record)}`"
               @click="runQuickAction(record, quickAction(record)!)"
             >
@@ -727,14 +754,15 @@ const showActiveControlBar = computed(() =>
     </div>
   </template>
 
-  <!-- TAB 2：采集历史：真实 GET /api/v1/episodes -->
+  <!-- TAB 2：采集历史 -->
   <div v-else-if="tab === 'hist'" class="card">
     <div class="toolbar">
       <a-select v-model:value="epQuery.source" style="width:130px" aria-label="来源" :options="EP_SRC_OPTS" />
-      <a-select v-model:value="epQuery.sceneId" style="width:140px" aria-label="场景" :options="EP_SCENE_OPTS" />
-      <a-select v-model:value="epQuery.verdict" style="width:130px" aria-label="校验结论" :options="EP_VERDICT_OPTS" />
-      <a-select v-model:value="epQuery.hasPreview" style="width:130px" aria-label="预览状态" :options="EP_PREVIEW_OPTS" />
-      <a-input v-model:value="epQuery.keyword" class="grow" allow-clear placeholder="搜索文件名关键词" aria-label="搜索采集历史"><template #prefix><AppIcon name="search" /></template></a-input>
+      <a-select v-model:value="epQuery.sceneId" style="width:148px" aria-label="场景" :options="EP_SCENE_OPTS" />
+      <a-select v-model:value="epQuery.verdict" style="width:136px" aria-label="校验结论" :options="EP_VERDICT_OPTS" />
+      <a-input v-model:value="epQuery.keyword" class="grow" allow-clear placeholder="搜索文件名关键词" aria-label="搜索采集历史">
+        <template #prefix><AppIcon name="search" /></template>
+      </a-input>
     </div>
     <a-table
       size="middle"
@@ -756,32 +784,30 @@ const showActiveControlBar = computed(() =>
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'thumb'">
           <img v-if="record.thumb_url" :src="record.thumb_url" alt="" class="ep-list-thumb" />
-          <span v-else class="ep-list-thumb-empty muted">—</span>
+          <span v-else class="ep-list-thumb-empty"><AppIcon name="camera" size="sm" /></span>
         </template>
         <span v-else-if="column.key === 'file_name'" class="mono cell-ellipsis" style="font-size:12.5px" :title="record.file_name">{{ record.file_name }}</span>
         <span v-else-if="column.key === 'source'" class="cell-ellipsis">{{ EP_SOURCE_LABELS[record.source] || record.source }}</span>
-        <span v-else-if="column.key === 'scene_name'" class="cell-ellipsis" :title="record.scene_name || '—'">{{ record.scene_name || '—' }}</span>
-        <span v-else-if="column.key === 'dataset_name'" class="muted cell-ellipsis" :title="record.dataset_name || '—'">{{ record.dataset_name || '—' }}</span>
+        <span v-else-if="column.key === 'scene_name'" class="cell-ellipsis" :title="record.scene_name || ''">{{ record.scene_name || '' }}</span>
+        <span v-else-if="column.key === 'dataset_name'" class="muted cell-ellipsis" :title="record.dataset_name || ''">{{ record.dataset_name || '' }}</span>
         <span v-else-if="column.key === 'duration_ms'" class="num">{{ fmtDurMs(record.duration_ms) }}</span>
         <span v-else-if="column.key === 'size_bytes'" class="num muted">{{ fmtBytes(record.size_bytes) }}</span>
         <StatusBadge v-else-if="column.key === 'verdict'" :kind="epVerdictBadge(record.verdict).kind" :text="epVerdictBadge(record.verdict).text" />
         <span v-else-if="column.key === 'recorded_at'" class="muted num cell-ellipsis">{{ fmtTime(record.recorded_at || record.created_at) }}</span>
         <a-button v-else-if="column.key === 'act'" size="small" type="link" @click.stop="activeEpisodeId = record.id">
-          {{ record.has_preview ? '回放详情' : '查看详情' }}
+          {{ record.has_preview ? '回放' : '详情' }}
         </a-button>
       </template>
       <template #emptyText><EmptyState icon="inbox" title="暂无数据条目" /></template>
     </a-table>
   </div>
 
-  <!-- TAB 3：导入记录：真实 GET /api/v1/collect/imports -->
+  <!-- TAB 3：导入记录 -->
   <div v-else class="card">
     <div class="toolbar">
       <a-select v-model:value="impQuery.kind" style="width:140px" aria-label="导入方式" :options="IMP_KIND_OPTS" />
       <a-select v-model:value="impQuery.status" style="width:140px" aria-label="导入状态" :options="IMP_STATUS_OPTS" />
       <a-checkbox v-model:checked="impQuery.mine">仅看我的</a-checkbox>
-      <div class="grow" />
-      <a-button :loading="impLoading" @click="fetchImportJobs"><AppIcon name="refresh" size="sm" />刷新</a-button>
     </div>
     <a-table
       size="middle"
@@ -814,12 +840,11 @@ const showActiveControlBar = computed(() =>
           {{ record.progress }}%<template v-if="record.progress_text"> · {{ record.progress_text }}</template>
         </span>
         <span v-else-if="column.key === 'size'" class="mono muted">
-          {{ record.file_count }} 个 · {{ fmtBytes(record.size_bytes) }}
+          {{ record.file_count }} 个<template v-if="fmtBytes(record.size_bytes)"> · {{ fmtBytes(record.size_bytes) }}</template>
         </span>
         <span v-else-if="column.key === 'summary'" class="cell-ellipsis">
           <template v-if="record.status === 'confirmed'">入库 {{ record.episode_count }} 条</template>
           <template v-else-if="record.summary">通过 {{ record.summary.ok }} / 警告 {{ record.summary.warn }} / 失败 {{ record.summary.fail }}</template>
-          <span v-else class="muted">—</span>
         </span>
         <span v-else-if="column.key === 'created_at'" class="muted num cell-ellipsis">{{ fmtTime(record.created_at) }}</span>
         <a-button v-else-if="column.key === 'act'" size="small" type="link" @click.stop="openImportJob(record.id)">
@@ -888,14 +913,65 @@ const showActiveControlBar = computed(() =>
 .tk-live-wrap {
   margin-bottom: 14px;
 }
+.tk-unassigned-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+.tk-name-cell {
+  gap: 2px;
+}
+.tk-task-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--title);
+}
 .tk-prog-cell {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  line-height: 1.3;
+  gap: 5px;
+  width: 100%;
+  max-width: 140px;
 }
-.tk-prog-cell small {
+.tk-prog-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.25;
+}
+.tk-prog-num {
+  font-weight: 600;
+  color: var(--text);
+}
+.tk-prog-sub {
   font-size: 11.5px;
+  color: var(--good);
+  white-space: nowrap;
+}
+.tk-prog-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.tk-prog-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.tk-prog-fill.done {
+  background: var(--good);
 }
 .ep-list-thumb {
   width: 56px;
@@ -914,6 +990,7 @@ const showActiveControlBar = computed(() =>
   height: 36px;
   border-radius: 4px;
   background: var(--surface-2);
-  border: 1px dashed var(--line);
+  border: 1px solid var(--row-line);
+  color: var(--faint);
 }
 </style>

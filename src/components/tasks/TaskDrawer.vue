@@ -215,7 +215,7 @@ function fmtDur(s?: number | null): string {
 }
 
 function fmtTime(iso?: string | null): string {
-  if (!iso) return '—'
+  if (!iso) return ''
   return iso.replace('T', ' ').replace(/\+08:00$/, '').slice(0, 19)
 }
 
@@ -282,21 +282,53 @@ const envDeviceTags = computed(() => {
   return snap.deviceIds.map((id, idx) => {
     const live = devicesStore.list.find((d) => d.numericId === id)
     if (live) {
+      const statusText = DV_ST[live.st]?.[1] || live.st
       return {
         key: String(id),
-        label: `${live.name} (${live.id})`,
+        name: live.name,
+        tip: `${live.id} · ${statusText}${live.statusNote ? ` · ${live.statusNote}` : ''}`,
         kind: DV_ST[live.st]?.[0] || '',
-        statusText: DV_ST[live.st]?.[1] || live.st,
       }
     }
     return {
       key: String(id),
-      label: snap.deviceLabels[idx] || `设备 #${id}`,
+      name: snap.deviceLabels[idx] || `设备 #${id}`,
+      tip: `设备 #${id}`,
       kind: '',
-      statusText: '',
     }
   })
 })
+
+const basicInfoItems = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  const items: Array<{ key: string; label: string; value: string; sub?: string; mono?: boolean }> = []
+  const sceneText = d.scene_name || (d.scene_id ? `场景 #${d.scene_id}` : '')
+  if (sceneText) items.push({ key: 'scene', label: '采集场景', value: sceneText })
+  const dsText = d.dataset_name || (d.dataset_id ? `数据集 #${d.dataset_id}` : '')
+  if (dsText) items.push({ key: 'dataset', label: '目标数据集', value: dsText, sub: d.dataset_code || undefined })
+  if (d.spec) items.push({ key: 'spec', label: '工件规格', value: d.spec })
+  if (d.operator_name) items.push({ key: 'operator', label: '操作员', value: d.operator_name })
+  const created = fmtTime(d.created_at)
+  if (created) items.push({ key: 'created', label: '创建时间', value: created, mono: true })
+  const updated = fmtTime(d.updated_at)
+  if (updated) items.push({ key: 'updated', label: '最近更新', value: updated, mono: true })
+  return items
+})
+
+const fullRowInfoItems = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  const items: Array<{ key: string; label: string; value: string }> = []
+  if (d.lang_instruction?.trim()) items.push({ key: 'lang', label: '语言指令', value: d.lang_instruction.trim() })
+  if (d.note?.trim()) items.push({ key: 'note', label: '备注', value: d.note.trim() })
+  return items
+})
+
+const showProgressCard = computed(() => stats.value.target > 0 || stats.value.total > 0)
+const hasSubStats = computed(() =>
+  stats.value.importable > 0 || stats.value.imported > 0 || stats.value.discarded > 0,
+)
 
 async function doDelete() {
   if (!detail.value || !mayOperate.value || actionBusy.value) return
@@ -393,10 +425,10 @@ const recCols = [
   <a-drawer
     :open="open"
     placement="right"
-    :width="'min(820px, 95vw)'"
+    :width="'min(740px, 95vw)'"
     :closable="false"
-    :body-style="{ padding: '16px 22px 24px' }"
-    :header-style="{ padding: '16px 22px 0', borderBottom: 0 }"
+    :body-style="{ padding: '18px 24px 24px' }"
+    :header-style="{ padding: '18px 24px 0', borderBottom: 0 }"
     destroy-on-close
     @close="emit('close')"
   >
@@ -404,7 +436,7 @@ const recCols = [
       <div v-if="detail" class="td-head">
         <div class="row between" style="align-items:center">
           <div class="row" style="gap:8px;align-items:center">
-            <span class="mono">{{ detail.code || `#${detail.id}` }}</span>
+            <span class="mono muted">{{ detail.code || `#${detail.id}` }}</span>
             <StatusBadge :kind="statusBadge.kind" :text="statusBadge.text" />
           </div>
           <div class="row" style="gap:6px">
@@ -420,19 +452,11 @@ const recCols = [
             </button>
           </div>
         </div>
-        <div>
-          <h2 style="font-size:19px;font-weight:600">{{ detail.name }}</h2>
-          <p class="muted" style="margin-top:2px;font-weight:400;font-size:13px">
-            {{ detail.scene_name || `场景 #${detail.scene_id}` }}
-            <template v-if="detail.spec"> · 规格 {{ detail.spec }}</template>
-            <template v-if="detail.dataset_name"> · {{ detail.dataset_name }}</template>
-            <template v-if="detail.operator_name"> · {{ detail.operator_name }}</template>
-          </p>
-        </div>
+        <h2 class="td-title">{{ detail.name }}</h2>
         <a-tabs v-model:active-key="tab" :tab-bar-style="{ marginBottom: 0 }">
           <a-tab-pane key="overview" tab="概览与执行" />
-          <a-tab-pane key="recordings" :tab="`录制记录 (${recordings.length})`" />
-          <a-tab-pane key="logs" :tab="`任务日志 (${logs.length})`" />
+          <a-tab-pane key="recordings" :tab="recordings.length > 0 ? `录制记录 (${recordings.length})` : '录制记录'" />
+          <a-tab-pane key="logs" :tab="logs.length > 0 ? `任务日志 (${logs.length})` : '任务日志'" />
         </a-tabs>
       </div>
       <div v-else class="row between">
@@ -447,73 +471,111 @@ const recCols = [
       <div v-if="detail" class="td-body">
         <!-- Tab 1：概览与执行 -->
         <template v-if="tab === 'overview'">
-          <div class="td-stats-card">
-            <div class="td-kpi-row">
-              <div>
-                <span class="muted">已录制</span>
-                <b class="num">{{ stats.total }}<small v-if="stats.target"> / {{ stats.target }}</small></b>
-              </div>
-              <div>
-                <span class="muted">可导入</span>
-                <b class="num" style="color:var(--accent-text)">{{ stats.importable }}</b>
-              </div>
-              <div>
-                <span class="muted">已入库</span>
-                <b class="num" style="color:var(--good)">{{ stats.imported }}</b>
-              </div>
-              <div>
-                <span class="muted">废品</span>
-                <b class="num" :style="stats.discarded ? 'color:var(--warn)' : ''">{{ stats.discarded }}</b>
+          <!-- 1. 采集进度（有数据或有目标时展示；子指标仅展示非零项） -->
+          <div v-if="showProgressCard" class="td-progress-card">
+            <div class="td-prog-head">
+              <span class="td-prog-label">采集进度</span>
+              <div class="td-prog-figures num">
+                <b>{{ stats.total }}</b>
+                <span v-if="stats.target" class="muted"> / {{ stats.target }}</span>
+                <span v-else class="muted"> 条</span>
+                <span v-if="stats.target > 0" class="td-prog-pct">{{ progressPct }}%</span>
               </div>
             </div>
-            <a-progress v-if="stats.target > 0" :percent="progressPct" size="small" style="margin-top:8px" />
-          </div>
-
-          <div v-if="showTeleopControl" class="td-ctrl-wrap">
-            <div class="muted" style="font-size:12px;margin-bottom:6px">
-              任务状态动作只修改任务本身，不会自动启停设备；设备与录制控制请在下方操作。
-            </div>
-            <TeleopControlPanel
-              :monitor="monitor"
-              :processes="processes"
-              :running-task="detail.status === 'running' ? detail : runningTask"
-              compact
-              @refresh-monitor="emit('refreshMonitor')"
-              @controlled="() => { loadRecordings(true); loadDetail(true) }"
-              @open-task="(id) => emit('openTask', id)"
+            <a-progress
+              v-if="stats.target > 0"
+              :percent="progressPct"
+              :show-info="false"
+              :stroke-width="4"
+              :status="progressPct >= 100 ? 'success' : 'normal'"
             />
+            <div v-if="hasSubStats" class="td-sub-stats">
+              <span v-if="stats.importable > 0" class="td-sub-chip info">
+                可导入 <b class="num">{{ stats.importable }}</b>
+              </span>
+              <span v-if="stats.imported > 0" class="td-sub-chip good">
+                已入库 <b class="num">{{ stats.imported }}</b>
+              </span>
+              <span v-if="stats.discarded > 0" class="td-sub-chip warn">
+                废品 <b class="num">{{ stats.discarded }}</b>
+              </span>
+            </div>
           </div>
 
-          <dl class="kv">
-            <dt>采集场景</dt><dd>{{ detail.scene_name || `#${detail.scene_id}` }}</dd>
-            <template v-if="envSnapshot">
-              <dt>采集方式</dt><dd>{{ envSnapshot.mode === 'vr' ? 'VR 遥操作' : 'UMI 手持' }}</dd>
-              <dt>采集工位</dt><dd>{{ envSnapshot.stationName || (envSnapshot.stationId != null ? `工位 #${envSnapshot.stationId}` : '—') }}</dd>
-              <dt>关联设备</dt>
-              <dd>
-                <div v-if="envDeviceTags.length" class="row wrap" style="gap:6px">
-                  <span v-for="t in envDeviceTags" :key="t.key" class="tag" style="gap:5px">
-                    <span v-if="t.kind" class="dot-s" :class="t.kind" :title="t.statusText" />
-                    {{ t.label }}
+          <!-- 2. 遥操作控制 -->
+          <TeleopControlPanel
+            v-if="showTeleopControl"
+            :monitor="monitor"
+            :processes="processes"
+            :running-task="detail.status === 'running' ? detail : runningTask"
+            compact
+            hide-task-link
+            @refresh-monitor="emit('refreshMonitor')"
+            @controlled="() => { loadRecordings(true); loadDetail(true) }"
+            @open-task="(id) => emit('openTask', id)"
+          />
+
+          <!-- 3. 任务信息（2 列紧凑网格，过滤空字段与重复字段） -->
+          <section v-if="basicInfoItems.length || fullRowInfoItems.length" class="td-section">
+            <h3 class="td-sec-title">任务信息</h3>
+            <div class="td-info-card">
+              <div v-if="basicInfoItems.length" class="td-info-grid">
+                <div v-for="item in basicInfoItems" :key="item.key" class="td-info-item">
+                  <span class="td-info-k">{{ item.label }}</span>
+                  <span class="td-info-v" :class="{ mono: item.mono }">
+                    {{ item.value }}
+                    <small v-if="item.sub" class="mono muted td-info-sub">{{ item.sub }}</small>
                   </span>
                 </div>
-                <span v-else class="muted">未记录台账设备</span>
-              </dd>
-              <dt>采前自检</dt><dd class="mono">{{ envSnapshot.checkedAt || '—' }}</dd>
-            </template>
-            <dt>工件规格</dt><dd>{{ detail.spec || '—' }}</dd>
-            <dt>目标数据集</dt>
-            <dd>
-              {{ detail.dataset_name || (detail.dataset_id ? `#${detail.dataset_id}` : '—') }}
-              <span v-if="detail.dataset_code" class="muted mono" style="margin-left:6px">{{ detail.dataset_code }}</span>
-            </dd>
-            <dt>操作员</dt><dd>{{ detail.operator_name || '—' }}</dd>
-            <dt>目标条数</dt><dd class="num">{{ detail.target_count ?? '—' }}</dd>
-            <dt>语言指令</dt><dd>{{ detail.lang_instruction || '—' }}</dd>
-            <dt>备注</dt><dd>{{ detail.note || '—' }}</dd>
-            <dt>创建时间</dt><dd class="mono">{{ fmtTime(detail.created_at) }}</dd>
-            <dt>最近更新</dt><dd class="mono">{{ fmtTime(detail.updated_at) }}</dd>
-          </dl>
+              </div>
+              <div
+                v-if="fullRowInfoItems.length"
+                class="td-info-full-list"
+                :class="{ 'with-divider': basicInfoItems.length > 0 }"
+              >
+                <div v-for="item in fullRowInfoItems" :key="item.key" class="td-info-item full">
+                  <span class="td-info-k">{{ item.label }}</span>
+                  <span class="td-info-v td-info-text">{{ item.value }}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. 采集环境 -->
+          <section v-if="envSnapshot" class="td-section">
+            <div class="td-sec-head">
+              <h3 class="td-sec-title">采集环境</h3>
+              <span v-if="envSnapshot.checkedAt" class="mono muted td-sec-meta">
+                自检于 {{ envSnapshot.checkedAt }}
+              </span>
+            </div>
+            <div class="td-info-card">
+              <div class="td-info-grid">
+                <div class="td-info-item">
+                  <span class="td-info-k">采集方式</span>
+                  <span class="td-info-v">{{ envSnapshot.mode === 'vr' ? 'VR 遥操作' : 'UMI 手持' }}</span>
+                </div>
+                <div
+                  v-if="envSnapshot.stationName || envSnapshot.stationId != null"
+                  class="td-info-item"
+                >
+                  <span class="td-info-k">采集工位</span>
+                  <span class="td-info-v">{{ envSnapshot.stationName || `工位 #${envSnapshot.stationId}` }}</span>
+                </div>
+              </div>
+              <div v-if="envDeviceTags.length" class="td-env-devs">
+                <span class="td-info-k">关联设备</span>
+                <div class="row wrap" style="gap:6px">
+                  <a-tooltip v-for="t in envDeviceTags" :key="t.key" :title="t.tip">
+                    <span class="td-dev-chip">
+                      <span v-if="t.kind" class="dot-s" :class="t.kind" />
+                      {{ t.name }}
+                    </span>
+                  </a-tooltip>
+                </div>
+              </div>
+            </div>
+          </section>
         </template>
 
         <!-- Tab 2：录制记录 -->
@@ -521,9 +583,10 @@ const recCols = [
           <div class="td-rec-bar">
             <div class="row wrap" style="gap:8px">
               <a-select
+                v-if="recordings.length > 0"
                 v-model:value="recStateFilter"
                 size="small"
-                style="width:130px"
+                style="width:128px"
                 :options="[
                   { value: 'all', label: '全部状态' },
                   { value: 'ready', label: '可导入' },
@@ -537,15 +600,13 @@ const recCols = [
               <a-button size="small" @click="emit('openUnassigned', detail.id)">
                 认领未归属
               </a-button>
-              <a-button size="small" :loading="recordingsLoading" @click="loadRecordings()">
-                <AppIcon name="refresh" size="sm" />
-              </a-button>
             </div>
             <a-button
+              v-if="stats.importable > 0"
               size="small"
               type="primary"
               :loading="actionBusy === 'import'"
-              :disabled="!mayOperate || stats.importable === 0 || !!actionBusy"
+              :disabled="!mayOperate || !!actionBusy"
               @click="doImportRecordings"
             >
               导入可导入录制 ({{ stats.importable }})
@@ -558,12 +619,14 @@ const recCols = [
             :loading="recordingsLoading"
             :columns="recCols"
             :data-source="filteredRecordings"
-            :pagination="{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: false, showTotal: (n: number) => `共 ${n} 条` }"
+            :pagination="{ pageSize: 10, showSizeChanger: false, hideOnSinglePage: true, showTotal: (n: number) => `共 ${n} 条` }"
           >
             <template #bodyCell="{ column, record }">
               <div v-if="column.key === 'dir'" class="cell-main">
                 <span class="mono" :title="record.dir">{{ record.dir }}</span>
-                <small class="muted">{{ fmtTime(record.recorded_at || record.created_at) }}</small>
+                <small v-if="fmtTime(record.recorded_at || record.created_at)" class="muted">
+                  {{ fmtTime(record.recorded_at || record.created_at) }}
+                </small>
               </div>
               <StatusBadge
                 v-else-if="column.key === 'state'"
@@ -580,21 +643,23 @@ const recCols = [
                 <span v-else class="muted">待质检</span>
               </template>
               <span v-else-if="column.key === 'frames'" class="mono">
-                {{ record.frames ?? '—' }}
-                <span :style="record.dropped_frames && record.dropped_frames > 0 ? 'color:var(--warn);font-weight:600' : 'color:var(--muted)'">
-                  / {{ record.dropped_frames ?? 0 }}
+                <template v-if="record.frames != null">{{ record.frames }}</template>
+                <span v-if="record.dropped_frames && record.dropped_frames > 0" style="color:var(--warn);font-weight:600">
+                  / {{ record.dropped_frames }}
                 </span>
+                <span v-else-if="record.frames != null" class="muted"> / 0</span>
               </span>
-              <span v-else-if="column.key === 'duration'" class="mono">{{ fmtDur(record.duration_s) }}</span>
-              <span v-else-if="column.key === 'started_from'" class="tag">
-                {{ record.started_from === 'onsite' ? '现场' : record.started_from === 'platform' ? '平台' : (record.started_from || '—') }}
+              <span v-else-if="column.key === 'duration'" class="mono">
+                {{ record.duration_s != null ? fmtDur(record.duration_s) : '' }}
               </span>
-              <div v-else-if="column.key === 'act'" class="row" style="gap:2px;justify-content:center;flex-wrap:wrap">
+              <span v-else-if="column.key === 'started_from' && record.started_from" class="tag">
+                {{ record.started_from === 'onsite' ? '现场' : record.started_from === 'platform' ? '平台' : record.started_from }}
+              </span>
+              <div v-else-if="column.key === 'act'" class="act-links" style="flex-wrap:wrap">
                 <a-button
                   v-if="record.episode_id"
                   size="small"
                   type="link"
-                  style="padding:0 4px"
                   @click="emit('openEpisode', record.episode_id)"
                 >
                   回放
@@ -603,7 +668,6 @@ const recCols = [
                   v-else-if="record.import_job_id"
                   size="small"
                   type="link"
-                  style="padding:0 4px"
                   @click="emit('openImportJob', record.import_job_id)"
                 >
                   导入#{{ record.import_job_id }}
@@ -615,7 +679,6 @@ const recCols = [
                   :danger="!(record.discarded || record.state === 'discarded')"
                   :loading="recBusyKey === `discard:${record.id}`"
                   :disabled="!mayOperate"
-                  style="padding:0 4px"
                   @click="toggleDiscard(record)"
                 >
                   {{ record.discarded || record.state === 'discarded' ? '恢复' : '标废' }}
@@ -626,7 +689,6 @@ const recCols = [
                   type="link"
                   :loading="recBusyKey === `unassign:${record.dir}`"
                   :disabled="!mayOperate"
-                  style="padding:0 4px"
                   @click="unassignRecording(record)"
                 >
                   移出
@@ -634,7 +696,7 @@ const recCols = [
               </div>
             </template>
             <template #emptyText>
-              <EmptyState icon="inbox" title="暂无任务录制" desc="任务处于「采集中」时，平台或现场录完的数据会自动归属到此任务" />
+              <EmptyState icon="inbox" title="暂无录制记录" />
             </template>
           </a-table>
         </template>
@@ -643,8 +705,8 @@ const recCols = [
         <template v-else>
           <a-spin :spinning="logsLoading">
             <div v-if="logs.length" class="list-i">
-              <div v-for="(lg, idx) in logs" :key="lg.id ?? idx" class="li" style="align-items:flex-start;gap:12px">
-                <span class="mono muted" style="width:136px;flex:none;font-size:12px">
+              <div v-for="(lg, idx) in logs" :key="lg.id ?? idx" class="li td-log-row">
+                <span v-if="fmtTime(lg.created_at || lg.time)" class="mono muted td-log-time">
                   {{ fmtTime(lg.created_at || lg.time) }}
                 </span>
                 <div class="grow">
@@ -654,7 +716,7 @@ const recCols = [
                       · {{ lg.operator_name || lg.user_name }}
                     </span>
                   </div>
-                  <div v-if="lg.message || lg.detail" style="font-size:13px;margin-top:2px">
+                  <div v-if="lg.message || lg.detail" class="td-log-msg">
                     {{ lg.message || lg.detail }}
                   </div>
                 </div>
@@ -702,39 +764,161 @@ const recCols = [
 .td-head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
+}
+.td-title {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--title);
+  line-height: 1.3;
+  margin: 2px 0 4px;
 }
 .td-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
-.td-stats-card {
+.td-progress-card {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface-2);
-  padding: 12px 14px;
-}
-.td-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.td-kpi-row > div {
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 10px;
+}
+.td-prog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.td-prog-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.td-prog-figures {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 13.5px;
+}
+.td-prog-figures b {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--title);
+  line-height: 1.1;
+}
+.td-prog-pct {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.td-sub-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-top: 2px;
   font-size: 12px;
 }
-.td-kpi-row b {
-  font-size: 20px;
-  line-height: 1.2;
-}
-.td-kpi-row small {
-  font-size: 12.5px;
-  font-weight: 400;
+.td-sub-chip {
   color: var(--muted);
+}
+.td-sub-chip b {
+  font-weight: 600;
+  margin-left: 2px;
+}
+.td-sub-chip.info b { color: var(--accent-text); }
+.td-sub-chip.good b { color: var(--good); }
+.td-sub-chip.warn b { color: var(--warn); }
+.td-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.td-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.td-sec-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+.td-sec-meta {
+  font-size: 11.5px;
+}
+.td-info-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.td-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+.td-info-full-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.td-info-full-list.with-divider {
+  padding-top: 12px;
+  border-top: 1px solid var(--row-line);
+}
+.td-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.td-info-k {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.td-info-v {
+  font-size: 13.5px;
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.td-info-text {
+  white-space: pre-wrap;
+}
+.td-info-sub {
+  margin-left: 6px;
+  font-size: 11.5px;
+}
+.td-env-devs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--row-line);
+}
+.td-dev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: default;
 }
 .td-rec-bar {
   display: flex;
@@ -743,10 +927,29 @@ const recCols = [
   gap: 10px;
   flex-wrap: wrap;
 }
+.td-log-row {
+  align-items: flex-start;
+  gap: 14px;
+}
+.td-log-time {
+  width: 140px;
+  flex: none;
+  font-size: 12px;
+}
+.td-log-msg {
+  font-size: 13px;
+  color: var(--text);
+  margin-top: 3px;
+}
 .td-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+@media (max-width: 600px) {
+  .td-info-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

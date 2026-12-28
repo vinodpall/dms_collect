@@ -22,11 +22,13 @@ const props = withDefaults(
     runningTask: CollectTaskItem | null
     compact?: boolean
     showPreviewToggle?: boolean
+    hideTaskLink?: boolean
   }>(),
   {
     processes: () => [],
     compact: false,
     showPreviewToggle: true,
+    hideTaskLink: false,
   },
 )
 
@@ -68,10 +70,10 @@ const disabledReason = computed(() => {
   return ''
 })
 
-const killRuntimeTip = computed(() => {
-  if (!canControl.value) return disabledReason.value
-  if (recording.value) return '当前正在录制中，强制终止可能导致未落盘数据丢失；仅在程序卡死时使用'
-  return '仅在「停止控制程序」无响应或程序卡死时使用'
+const readonlyHint = computed(() => {
+  if (!hasPerm.value) return '当前仅支持查看'
+  if (props.monitor && !controlEnabled.value) return '未开放远程控制'
+  return ''
 })
 
 const canStartCapture = computed(() =>
@@ -84,6 +86,48 @@ const startCaptureTip = computed(() => {
   if (!props.runningTask) return '请先将目标采集任务启动为「采集中」'
   return '开始录制（将自动归属到当前采集中的任务）'
 })
+
+const killRuntimeTip = computed(() => {
+  if (recording.value) return '当前正在录制中，强制终止可能导致未落盘数据丢失；仅在程序卡死时使用'
+  return '仅在「停止控制程序」无响应或程序卡死时使用'
+})
+
+const processActionBusy = computed(() =>
+  busyAction.value === 'start_runtime' ||
+  busyAction.value === 'stop_runtime' ||
+  busyAction.value === 'kill_runtime' ||
+  busyAction.value === 'start_vr' ||
+  busyAction.value === 'stop_vr',
+)
+
+function handleProcessMenu(info: { key: string | number }) {
+  const key = String(info.key) as TeleopControlAction
+  if (key === 'start_runtime') {
+    runAction('start_runtime')
+  } else if (key === 'start_vr') {
+    runAction('start_vr')
+  } else if (key === 'stop_runtime') {
+    if (recording.value) return
+    runAction('stop_runtime', {
+      confirmTitle: '停止遥操作控制程序？',
+      confirmMsg: '停止后控制程序将离线，请确保机械臂已安全就位。',
+    })
+  } else if (key === 'stop_vr') {
+    if (recording.value) return
+    runAction('stop_vr', {
+      confirmTitle: '停止 VR 与语音服务？',
+      confirmMsg: '停止后现场头显和语音触发将不可用。',
+    })
+  } else if (key === 'kill_runtime') {
+    runAction('kill_runtime', {
+      confirmTitle: '强制终止控制程序？',
+      confirmMsg: recording.value
+        ? '当前正处于录制状态，强制终止可能导致未落盘数据丢失！仅建议在「停止控制程序」无响应或程序卡死时使用。'
+        : '将直接强制结束遥操作控制程序进程，仅建议在正常停止无响应或程序卡死时使用，请确保机械臂处于安全位置。',
+      okText: '确认强制终止',
+    })
+  }
+}
 
 async function runAction(
   action: TeleopControlAction,
@@ -138,13 +182,18 @@ async function runAction(
 
 <template>
   <div class="tctrl-card" :class="{ compact }">
-    <div class="tctrl-top">
-      <div class="row wrap" style="gap:8px;align-items:center">
-        <b>遥操作远程控制</b>
+    <div class="tctrl-bar">
+      <!-- 左侧：标题 + 核心状态 + 可选归属任务 -->
+      <div class="tctrl-left">
+        <span class="tctrl-title">遥操作控制</span>
         <StatusBadge v-if="monitor && !gatewayOk" kind="warn" text="消息网关异常" />
         <StatusBadge v-else :kind="online ? 'good' : ''" :text="online ? '控制程序在线' : '控制程序离线'" />
+        <span v-if="online && recording" class="tctrl-rec-pill">
+          <i class="tctrl-rec-dot" />
+          {{ monitor?.capture_label || '录制中' }}
+        </span>
         <a-tooltip
-          v-if="online && paused"
+          v-else-if="online && paused"
           :title="monitor?.session_label ? `会话：${monitor.session_label}（控制环已暂停）` : '控制环处于暂停态'"
         >
           <StatusBadge kind="warn" text="已暂停" />
@@ -154,27 +203,112 @@ async function runAction(
           kind="info"
           :text="monitor.session_label"
         />
-        <span v-if="online && recording" class="tctrl-rec-pill">
-          <i class="tctrl-rec-dot" />
-          {{ monitor?.capture_label || '录制中' }}
-        </span>
-        <span v-if="runningTask" class="tctrl-task-link">
-          <span class="muted">归属任务：</span>
-          <a @click="emit('openTask', runningTask.id)">
-            {{ runningTask.code ? `${runningTask.code} · ` : '' }}{{ runningTask.name }}
+
+        <template v-if="!hideTaskLink && runningTask">
+          <span class="tctrl-sep" aria-hidden="true" />
+          <a class="tctrl-task-link" @click="emit('openTask', runningTask.id)">
+            <span class="mono">{{ runningTask.code || `#${runningTask.id}` }}</span>
+            <span>{{ runningTask.name }}</span>
           </a>
-        </span>
-        <span v-else-if="controlEnabled" class="muted" style="font-size:12px">
-          暂无采集中的任务
-        </span>
+        </template>
       </div>
-      <div class="row" style="gap:6px">
-        <a-button v-if="showPreviewToggle" size="small" @click="previewOpen = !previewOpen">
+
+      <!-- 右侧：状态感知主操作 + 进程控制下拉 + 画面切换 -->
+      <div class="tctrl-right">
+        <a-tooltip v-if="readonlyHint" :title="disabledReason">
+          <span class="tctrl-ro-hint">{{ readonlyHint }}</span>
+        </a-tooltip>
+
+        <template v-if="online && recording">
+          <a-button
+            size="small"
+            type="primary"
+            danger
+            :loading="busyAction === 'capture_stop'"
+            :disabled="!canControl || !!busyAction"
+            :title="disabledReason || undefined"
+            @click="runAction('capture_stop')"
+          >
+            <AppIcon name="stop" size="sm" />停止录制
+          </a-button>
+        </template>
+        <template v-else-if="online">
+          <a-button
+            v-if="!paused"
+            size="small"
+            :loading="busyAction === 'pause'"
+            :disabled="!canControl || !!busyAction"
+            :title="disabledReason || undefined"
+            @click="runAction('pause')"
+          >
+            <AppIcon name="pause" size="sm" />暂停
+          </a-button>
+          <a-tooltip :title="startCaptureTip">
+            <a-button
+              size="small"
+              type="primary"
+              :loading="busyAction === 'capture_start'"
+              :disabled="!canStartCapture"
+              @click="runAction('capture_start')"
+            >
+              <AppIcon name="play" size="sm" />开始录制
+            </a-button>
+          </a-tooltip>
+        </template>
+        <template v-else>
+          <a-tooltip :title="disabledReason || undefined">
+            <a-button
+              size="small"
+              type="primary"
+              :loading="busyAction === 'start_runtime'"
+              :disabled="!canControl || !!busyAction"
+              @click="runAction('start_runtime')"
+            >
+              <AppIcon name="play" size="sm" />启动控制程序
+            </a-button>
+          </a-tooltip>
+        </template>
+
+        <a-dropdown
+          :trigger="['click']"
+          placement="bottomRight"
+          :disabled="!canControl || !!busyAction"
+        >
+          <a-button
+            size="small"
+            :loading="processActionBusy && !( !online && busyAction === 'start_runtime' )"
+            :disabled="!canControl || !!busyAction"
+            :title="disabledReason || undefined"
+          >
+            进程控制<AppIcon name="down" size="sm" />
+          </a-button>
+          <template #overlay>
+            <a-menu @click="handleProcessMenu">
+              <a-menu-item key="start_runtime">启动控制程序</a-menu-item>
+              <a-menu-item key="start_vr">启动 VR / 语音</a-menu-item>
+              <a-menu-divider />
+              <a-menu-item key="stop_runtime" danger :disabled="recording">
+                停止控制程序
+              </a-menu-item>
+              <a-menu-item key="stop_vr" danger :disabled="recording">
+                停止 VR / 语音
+              </a-menu-item>
+              <a-menu-divider />
+              <a-menu-item key="kill_runtime" danger :title="killRuntimeTip">
+                强制终止控制程序
+              </a-menu-item>
+            </a-menu>
+          </template>
+        </a-dropdown>
+
+        <a-button
+          v-if="showPreviewToggle"
+          size="small"
+          type="text"
+          @click="previewOpen = !previewOpen"
+        >
           <AppIcon :name="previewOpen ? 'up' : 'eye'" size="sm" />
-          {{ previewOpen ? '收起实时状态' : '实时状态与画面' }}
-        </a-button>
-        <a-button size="small" type="text" @click="emit('refreshMonitor')">
-          <AppIcon name="refresh" size="sm" />
+          {{ previewOpen ? '收起画面' : '实时画面' }}
         </a-button>
       </div>
     </div>
@@ -195,115 +329,7 @@ async function runAction(
       @close="uncertainWarning = ''"
     />
 
-    <a-alert
-      v-if="!canControl && disabledReason"
-      type="info"
-      show-icon
-      :message="disabledReason"
-    />
-
-    <div class="tctrl-groups">
-      <div class="tctrl-group">
-        <span class="tctrl-glabel">系统进程</span>
-        <div class="row wrap" style="gap:6px">
-          <a-button
-            size="small"
-            :loading="busyAction === 'start_vr'"
-            :disabled="!canControl || !!busyAction"
-            :title="disabledReason || undefined"
-            @click="runAction('start_vr')"
-          >
-            启动 VR/语音
-          </a-button>
-          <a-button
-            size="small"
-            danger
-            :loading="busyAction === 'stop_vr'"
-            :disabled="!canControl || recording || !!busyAction"
-            :title="recording ? '录制中禁止停止 VR/语音' : (disabledReason || undefined)"
-            @click="runAction('stop_vr', { confirmTitle: '停止 VR 与语音服务？', confirmMsg: '停止后现场头显和语音触发将不可用。' })"
-          >
-            停止 VR/语音
-          </a-button>
-          <a-button
-            size="small"
-            :loading="busyAction === 'start_runtime'"
-            :disabled="!canControl || !!busyAction"
-            :title="disabledReason || undefined"
-            @click="runAction('start_runtime')"
-          >
-            启动控制程序
-          </a-button>
-          <a-button
-            size="small"
-            danger
-            :loading="busyAction === 'stop_runtime'"
-            :disabled="!canControl || recording || !!busyAction"
-            :title="recording ? '录制中禁止停止控制程序' : (disabledReason || undefined)"
-            @click="runAction('stop_runtime', { confirmTitle: '停止遥操作控制程序？', confirmMsg: '停止后控制程序将离线，请确保机械臂已安全就位。' })"
-          >
-            停止控制程序
-          </a-button>
-          <a-tooltip :title="killRuntimeTip">
-            <a-button
-              size="small"
-              danger
-              type="dashed"
-              :loading="busyAction === 'kill_runtime'"
-              :disabled="!canControl || !!busyAction"
-              @click="runAction('kill_runtime', {
-                confirmTitle: '强制终止控制程序？',
-                confirmMsg: recording
-                  ? '当前正处于录制状态，强制终止可能导致未落盘数据丢失！仅建议在「停止控制程序」无响应或程序卡死时使用。'
-                  : '将直接强制结束遥操作控制程序进程，仅建议在正常停止无响应或程序卡死时使用，请确保机械臂处于安全位置。',
-                okText: '确认强制终止',
-              })"
-            >
-              强制终止
-            </a-button>
-          </a-tooltip>
-        </div>
-      </div>
-
-      <div class="tctrl-group">
-        <span class="tctrl-glabel">遥操作与录制</span>
-        <div class="row wrap" style="gap:6px">
-          <a-button
-            size="small"
-            :loading="busyAction === 'pause'"
-            :disabled="!canControl || !online || paused || !!busyAction"
-            :title="paused ? '遥操作当前已处于暂停状态' : (!online ? '控制程序当前不在线' : (disabledReason || undefined))"
-            @click="runAction('pause')"
-          >
-            <AppIcon name="pause" size="sm" />{{ paused ? '已暂停' : '暂停遥操作' }}
-          </a-button>
-          <a-tooltip :title="startCaptureTip">
-            <a-button
-              size="small"
-              type="primary"
-              :loading="busyAction === 'capture_start'"
-              :disabled="!canStartCapture"
-              @click="runAction('capture_start')"
-            >
-              <AppIcon name="play" size="sm" />开始录制
-            </a-button>
-          </a-tooltip>
-          <a-button
-            size="small"
-            type="primary"
-            danger
-            :loading="busyAction === 'capture_stop'"
-            :disabled="!canControl || !online || !recording || !!busyAction"
-            :title="!recording ? '当前未在录制中' : (disabledReason || undefined)"
-            @click="runAction('capture_stop')"
-          >
-            <AppIcon name="stop" size="sm" />停止录制
-          </a-button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="busyAction" class="muted" style="font-size:12px">
+    <div v-if="busyAction" class="tctrl-busy muted">
       正在下发指令，等待设备回应（最多 8 秒）…
     </div>
 
@@ -316,22 +342,71 @@ async function runAction(
 <style scoped>
 .tctrl-card {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  padding: 11px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.tctrl-top {
+.tctrl-card.compact {
+  border-radius: 8px;
+  background: var(--surface-2);
+  box-shadow: none;
+  padding: 10px 14px;
+}
+.tctrl-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
+.tctrl-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tctrl-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--title);
+  white-space: nowrap;
+}
+.tctrl-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+  flex: none;
+}
 .tctrl-task-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12.5px;
+  color: var(--accent-text);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tctrl-task-link:hover {
+  color: var(--accent-hover);
+}
+.tctrl-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.tctrl-ro-hint {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: help;
 }
 .tctrl-rec-pill {
   display: inline-flex;
@@ -357,25 +432,11 @@ async function runAction(
   70% { box-shadow: 0 0 0 6px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
-.tctrl-groups {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 24px;
-  align-items: center;
-}
-.tctrl-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.tctrl-glabel {
+.tctrl-busy {
   font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
 }
 .tctrl-preview {
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  border-top: 1px solid var(--row-line);
 }
 </style>
