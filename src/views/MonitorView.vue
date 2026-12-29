@@ -1,18 +1,14 @@
 <script setup lang="ts">
-/**
- * 实时监控（MonitorView）
- * - 遥操作实时状态（GET /api/v1/monitor/teleop）：无论是否录制均有数据，2s 高频轮询（页面可见且开启自动巡检时）
- * - 实时采集推流（GET /api/v1/monitor/streams）：录制时含活跃推流，保留 station_id === null 的遥操作流
- * - 工位、传感器台账、产线辊道与最近入库流水：10s 低频刷新
- */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import PageHead from '@/components/PageHead.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import EpisodeDrawer from '@/components/tasks/EpisodeDrawer.vue'
-import TeleopMonitorPanel from '@/components/tasks/TeleopMonitorPanel.vue'
-import TeleopDebugDrawer from '@/components/tasks/TeleopDebugDrawer.vue'
+import { useVisiblePoll } from '@/components/tasks/useVisiblePoll'
+import MonitorPreview from '@/components/monitor/MonitorPreview.vue'
+import MonitorTelemetry from '@/components/monitor/MonitorTelemetry.vue'
+import { previewSources, selectSource } from '@/components/monitor/sources'
 import {
   conveyorApi,
   episodesApi,
@@ -31,90 +27,102 @@ const devicesStore = useDevices()
 const loading = ref(false)
 const autoRefresh = ref(true)
 const selectedStationId = ref<'all' | number>('all')
-const layoutMode = ref<'grid22' | 'pip' | 'single'>('grid22')
-
 const conveyor = ref<ConveyorStatusOut | null>(null)
 const recentEpisodes = ref<EpisodeListItem[]>([])
 const liveStreams = ref<MonitorStreamItem[]>([])
 const teleopMonitor = ref<TeleopMonitorOut | null>(null)
 const teleopProcesses = ref<TeleopProcessItem[]>([])
-const debugDrawerOpen = ref(false)
 const activeEpisodeId = ref<number | null>(null)
+const expanded = ref<number[]>([])
+const monitorFailed = ref(false)
+const streamsFailed = ref(false)
+const processesFailed = ref(false)
+const episodesFailed = ref(false)
+const updatedAt = ref('')
+const selectedKey = ref('')
+const sources = computed(() => previewSources(
+  liveStreams.value, devicesStore.stations, selectedStationId.value, teleopMonitor.value,
+))
 
-let slowTimer: ReturnType<typeof setInterval> | undefined
-let fastTimer: ReturnType<typeof setInterval> | undefined
+const activeSource = computed(() => selectSource(sources.value, selectedKey.value))
+const previewRecording = computed(() => {
+  const m = teleopMonitor.value
+  return activeSource.value?.teleop && m?.gateway_ok !== false && m?.recording ? m.capture_label || '录制中' : ''
+})
 
-async function refreshLive() {
-  await Promise.allSettled([
-    teleopApi
-      .getMonitor()
-      .then((res) => {
-        if (res) teleopMonitor.value = res
-      })
-      .catch(() => {}),
-    teleopApi
-      .getProcesses()
-      .then((res) => {
-        if (Array.isArray(res)) teleopProcesses.value = res
-      })
-      .catch(() => {}),
-    teleopApi
-      .getStreams()
-      .then((res) => {
-        liveStreams.value = Array.isArray(res?.items) ? res.items : []
-      })
-      .catch(() => {
-        liveStreams.value = []
-      }),
-  ])
+watch(sources, list => {
+  if (selectedKey.value && !list.some(s => s.key === selectedKey.value)) selectedKey.value = ''
+})
+
+// 手动刷新和自动巡检共享进行中的请求，避免慢响应覆盖新数据。
+function singleFlight(run: () => Promise<void>) {
+  let pending: Promise<void> | undefined
+  return () => {
+    pending ??= run().finally(() => { pending = undefined })
+    return pending
+  }
 }
 
-async function refreshStatic() {
-  await Promise.allSettled([
+const refreshStatus = singleFlight(async () => {
+  try {
+    teleopMonitor.value = await teleopApi.getMonitor(AbortSignal.timeout(8000))
+    monitorFailed.value = false
+    updatedAt.value = new Date().toTimeString().slice(0, 8)
+  } catch {
+    monitorFailed.value = true
+    teleopMonitor.value = null
+  }
+})
+const refreshStreams = singleFlight(async () => {
+  try {
+    const result = await teleopApi.getStreams()
+    liveStreams.value = Array.isArray(result?.items) ? result.items : []
+    streamsFailed.value = false
+  } catch {
+    streamsFailed.value = true
+    liveStreams.value = []
+  }
+})
+const refreshProcesses = singleFlight(async () => {
+  try {
+    const result = await teleopApi.getProcesses()
+    teleopProcesses.value = Array.isArray(result) ? result : []
+    processesFailed.value = false
+  } catch {
+    processesFailed.value = true
+    teleopProcesses.value = []
+  }
+})
+
+const refreshStatic = singleFlight(async () => {
+  const [line, episodes] = await Promise.allSettled([
+    conveyorApi.getStatus(),
+    episodesApi.list({ page: 1, size: 6 }),
     devicesStore.fetchAll(),
-    conveyorApi
-      .getStatus()
-      .then((res) => {
-        if (res) conveyor.value = res
-      })
-      .catch(() => {}),
-    episodesApi
-      .list({ page: 1, size: 6 })
-      .then((res) => {
-        recentEpisodes.value = Array.isArray(res?.items) ? res.items : []
-      })
-      .catch(() => {}),
   ])
-}
+  conveyor.value = line.status === 'fulfilled' ? line.value : null
+  episodesFailed.value = episodes.status === 'rejected'
+  recentEpisodes.value = episodes.status === 'fulfilled' ? episodes.value?.items ?? [] : []
+})
 
 async function refreshMonitor() {
   loading.value = true
-  await Promise.allSettled([refreshLive(), refreshStatic()])
-  loading.value = false
+  try {
+    await Promise.all([refreshStatus(), refreshStreams(), refreshProcesses(), refreshStatic()])
+  } finally {
+    loading.value = false
+  }
 }
 
-onMounted(() => {
-  refreshMonitor()
-  fastTimer = setInterval(() => {
-    if (autoRefresh.value && document.visibilityState === 'visible') {
-      refreshLive()
-    }
-  }, 2000)
-  slowTimer = setInterval(() => {
-    if (autoRefresh.value && document.visibilityState === 'visible') {
-      refreshStatic()
-    }
-  }, 10000)
-})
-
-onBeforeUnmount(() => {
-  if (fastTimer) clearInterval(fastTimer)
-  if (slowTimer) clearInterval(slowTimer)
-})
+// 各路读数独立更新，进程查询慢时画面和控制状态仍可刷新。
+for (const read of [refreshStatus, refreshStreams, refreshProcesses]) {
+  useVisiblePoll(() => autoRefresh.value ? 2000 : 0, read)
+}
+useVisiblePoll(() => autoRefresh.value ? 10000 : 0, refreshStatic)
 
 const stations = computed<StationItem[]>(() => devicesStore.stations)
 const stationOpts = computed(() => [
-  { value: 'all' as const, label: `全部采集工位 (${stations.value.length})` },
+  { value: 'all' as const, label: `全部工位 (${stations.value.length})` },
   ...stations.value.map((s) => ({
     value: s.id,
     label: `${s.name} (${s.is_online ? '在线' : '离线'})`,
@@ -127,52 +135,44 @@ const visibleStations = computed(() =>
     : stations.value.filter((s) => s.id === selectedStationId.value),
 )
 
-const activeStationStream = computed<MonitorStreamItem | null>(() => {
-  if (selectedStationId.value === 'all') return liveStreams.value[0] || null
-  return (
-    liveStreams.value.find((x) => x.station_id === selectedStationId.value) ||
-    liveStreams.value.find((x) => x.station_id === null || x.station_id === undefined) ||
-    null
-  )
+watch(selectedStationId, id => {
+  selectedKey.value = ''
+  expanded.value = id === 'all' ? [] : [id]
 })
+function toggleStation(id: number) {
+  expanded.value = expanded.value.includes(id) ? expanded.value.filter(key => key !== id) : [...expanded.value, id]
+}
 
 function devicesOfStation(stationId: number): Device[] {
   return devicesStore.list.filter((d) => d.stationId === stationId)
 }
 
-function stationReadiness(s: StationItem): { kind: 'good' | 'warn' | 'crit' | 'info' | ''; text: string } {
+function stationReadiness(s: StationItem, devs: Device[]): { kind: 'good' | 'warn' | 'crit' | 'info' | ''; text: string } {
   const streaming = liveStreams.value.some((x) => x.station_id === s.id)
   if (streaming) return { kind: 'info', text: '采集中' }
   if (!s.is_online) return { kind: '', text: '工位离线' }
-  const devs = devicesOfStation(s.id)
   if (!devs.length) return { kind: 'warn', text: '未绑定设备' }
   if (devs.some((d) => d.st === 'fault')) return { kind: 'crit', text: '存在故障设备' }
   if (devs.some((d) => d.st === 'online' && !d.calib)) return { kind: 'warn', text: '待完成标定' }
-  if (devs.every((d) => d.st !== 'online')) return { kind: 'warn', text: '设备离线' }
+  if (devs.some(d => d.st === 'maint')) return { kind: 'warn', text: '设备维护中' }
+  const offline = devs.filter(d => d.st === 'offline').length
+  if (offline) return { kind: 'warn', text: offline === devs.length ? '设备离线' : `${offline} 台离线` }
   return { kind: 'good', text: '待机就绪' }
 }
 
-/* 顶部汇总指标 */
+const stationRows = computed(() => visibleStations.value.map(station => {
+  const devices = devicesOfStation(station.id)
+  return { station, devices, status: stationReadiness(station, devices) }
+}))
 const onlineStationCount = computed(() => stations.value.filter((s) => s.is_online).length)
 const readyDeviceCount = computed(() => devicesStore.list.filter((d) => d.st === 'online' && !!d.calib).length)
 const conveyorSummary = computed(() => {
   const c = conveyor.value
-  if (!c || !c.online) return c?.link === 'disabled' ? '未启用' : '离线'
+  if (!c) return '未知'
+  if (!c.online) return c.link === 'disabled' ? '未启用' : '离线'
   if (c.estop) return '急停锁定'
   if (c.running) return '运行中'
   return '待机停止'
-})
-
-const streamSummary = computed(() => {
-  const recording = Boolean(teleopMonitor.value?.recording)
-  const count = liveStreams.value.length
-  if (recording) return teleopMonitor.value?.capture_label || '录制中'
-  if (count > 0) return `${count} 路推流`
-  if (teleopMonitor.value?.gateway_ok === false) return '网关异常'
-  if (teleopMonitor.value?.online && (teleopMonitor.value?.paused || teleopMonitor.value?.loop_state === 'PAUSED')) {
-    return '遥操作已暂停'
-  }
-  return teleopMonitor.value?.online ? '遥操作在线' : '待机巡检'
 })
 
 function fmtTime(iso: string | null | undefined): string {
@@ -198,357 +198,147 @@ function verdictBadge(v: EpisodeListItem['verdict']): { kind: 'good' | 'warn' | 
 </script>
 
 <template>
-  <PageHead title="实时监控">
-    <a-select v-model:value="selectedStationId" style="width:210px" :options="stationOpts" aria-label="选择监控工位" />
-    <a-button @click="autoRefresh = !autoRefresh">
-      <AppIcon :name="autoRefresh ? 'pause' : 'play'" size="sm" />
-      <span>{{ autoRefresh ? '自动巡检中' : '已暂停巡检' }}</span>
-    </a-button>
-  </PageHead>
-
-  <!-- 顶部硬件链路状态概览 -->
-  <div class="grid g4 mon-kpis">
-    <div class="card kpi" style="cursor:default">
-      <span class="k">采集工位在线</span>
-      <span class="v num">{{ onlineStationCount }}<small>/ {{ stations.length }} 个</small></span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">传感器就绪</span>
-      <span class="v num">{{ readyDeviceCount }}<small>/ {{ devicesStore.list.length }} 台</small></span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">产线辊道控制器</span>
-      <span class="v">{{ conveyorSummary }}</span>
-    </div>
-
-    <div class="card kpi" style="cursor:default">
-      <span class="k">当前采集推流</span>
-      <span class="v">{{ streamSummary }}</span>
-    </div>
-  </div>
-
-  <!-- 遥操作实时状态卡片（只读监控，始终展示） -->
-  <div class="card mon-teleop-card">
-    <div class="card-head" style="padding:14px 16px 10px">
-      <div class="row" style="gap:8px;align-items:center">
-        <h2>遥操作实时状态</h2>
-        <span v-if="teleopMonitor?.online && teleopMonitor.control_enabled" class="tag info">支持平台控制</span>
-      </div>
-      <a-button size="small" @click="debugDrawerOpen = true">
-        <AppIcon name="activity" size="sm" />调试信息
+  <div class="monitor-page">
+    <PageHead title="实时监控" class="monitor-header">
+      <span v-if="updatedAt" class="time muted num" title="遥操作状态最后刷新时间">更新于 {{ updatedAt }}</span>
+      <a-button type="text" aria-label="立即刷新" title="立即刷新" :loading="loading" @click="refreshMonitor">
+        <AppIcon v-if="!loading" name="refresh" />
       </a-button>
-    </div>
-    <div class="card-body" style="padding:0 16px 14px">
-      <TeleopMonitorPanel
-        :monitor="teleopMonitor"
-        :processes="teleopProcesses"
-        :loading="loading && !teleopMonitor"
-      />
-    </div>
-  </div>
+      <label class="auto">自动刷新<a-switch v-model:checked="autoRefresh" size="small" aria-label="自动刷新" /></label>
+      <a-select v-model:value="selectedStationId" class="station-filter" :options="stationOpts" aria-label="选择监控工位" />
+    </PageHead>
 
-  <div class="grid g-main mon-main-grid">
-    <div class="mon-left-col">
-      <!-- 活跃推流多画面窗口（含 station_id === null 的遥操作流） -->
-      <div v-if="activeStationStream" class="card mon-live">
-        <div class="card-head">
-          <div class="row" style="gap:10px">
-            <StatusBadge kind="info" text="实时采集中" />
-            <h2>{{ activeStationStream.scene_name }} · {{ activeStationStream.task_code }}</h2>
-            <span v-if="activeStationStream.station_id == null" class="tag">遥操作流</span>
-          </div>
-          <div class="row" style="gap:10px">
-            <span class="muted" style="font-size:12.5px">
-              同步偏差
-              <b class="mono">{{ activeStationStream.sync_offset_ms != null ? `${Math.round(activeStationStream.sync_offset_ms)} ms` : '—' }}</b>
-            </span>
-            <a-radio-group v-model:value="layoutMode" size="small" button-style="solid">
-              <a-radio-button value="grid22">四宫格</a-radio-button>
-              <a-radio-button value="pip">主辅画中画</a-radio-button>
-              <a-radio-button value="single">单路特写</a-radio-button>
-            </a-radio-group>
-          </div>
-        </div>
-        <div class="card-body">
-          <div class="mon-live-grid" :class="`mode-${layoutMode}`">
-            <div v-for="ch in activeStationStream.channels" :key="ch.id" class="mon-live-tile">
-              <div class="mon-live-head">
-                <span>{{ ch.name }}</span>
-                <span class="mono">{{ ch.fps_or_hz }}</span>
-              </div>
-              <img v-if="ch.preview_url" :src="ch.preview_url" :alt="ch.name" class="mon-live-img" />
-              <div v-else class="mon-live-placeholder">遥测数据流接入中</div>
+    <div class="monitor-grid">
+      <div class="monitor-column">
+        <MonitorPreview :sources="sources" :source="activeSource" :station-id="selectedStationId" :monitor="teleopMonitor"
+          :live-label="previewRecording" @select="selectedKey = $event"
+          :stream-error="streamsFailed" :loading="!updatedAt && !streamsFailed && !monitorFailed"
+          @reset="selectedStationId = 'all'" @refresh="refreshMonitor" />
+
+        <section class="card stations">
+          <header>
+            <h2>工位巡检</h2>
+            <div class="summary num" title="全部工位汇总">
+              <span>工位在线 <b>{{ onlineStationCount }}/{{ stations.length }}</b></span>
+              <span>设备就绪 <b>{{ readyDeviceCount }}/{{ devicesStore.list.length }}</b></span>
+              <span>辊道 <b :class="{ crit: conveyor?.estop, warn: conveyor && !conveyor.online && conveyor.link !== 'disabled' }">{{ conveyorSummary }}</b></span>
             </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 工位就绪矩阵 -->
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2>工位就绪与通道巡检</h2>
-          </div>
-        </div>
-
-        <div class="card-body">
-          <div v-if="visibleStations.length" class="st-grid">
-            <div v-for="s in visibleStations" :key="s.id" class="st-panel">
-              <div class="st-panel-head">
-                <div class="row" style="gap:8px;min-width:0">
-                  <span class="dot-s" :class="s.is_online ? 'good' : ''" />
-                  <b class="cell-ellipsis">{{ s.name }}</b>
-                  <span class="tag mono">{{ s.code }}</span>
-                </div>
-                <StatusBadge :kind="stationReadiness(s).kind" :text="stationReadiness(s).text" />
-              </div>
-
-              <div class="st-meta-strip">
-                <span><em class="muted">主机地址</em> <b class="mono">{{ s.ip || '未上报' }}</b></span>
-                <span><em class="muted">客户端</em> <b class="mono">{{ s.client_ver || '—' }}</b></span>
-                <span><em class="muted">剩余磁盘</em> <b class="mono">{{ s.disk_free_gb != null ? `${s.disk_free_gb.toFixed(1)} GB` : '—' }}</b></span>
-                <span><em class="muted">最近心跳</em> <b class="mono">{{ fmtTime(s.last_seen_at) }}</b></span>
-              </div>
-
-              <div v-if="devicesOfStation(s.id).length" class="st-dev-list">
-                <div v-for="d in devicesOfStation(s.id)" :key="d.numericId" class="st-dev-row">
-                  <div class="st-dev-main">
-                    <span class="st-dev-name">{{ d.name }}</span>
-                    <span class="tag">{{ d.type }}</span>
-                    <span class="mono muted" style="font-size:12px">{{ cfgText(d.type, d.cfg) }}</span>
-                  </div>
-                  <div class="row" style="gap:6px">
-                    <StatusBadge :kind="d.calib ? 'good' : 'warn'" :text="d.calib ? '已标定' : '未标定'" plain />
-                    <a-tooltip v-if="d.statusNote" :title="d.statusNote">
-                      <span class="st-dev-st-tip">
-                        <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
-                      </span>
-                    </a-tooltip>
-                    <StatusBadge v-else :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" />
-                  </div>
-                </div>
-              </div>
-              <div v-else class="st-empty-devs muted">
-                该工位暂未绑定传感器或机械臂，可在「设备管理」中分配设备
-              </div>
-            </div>
-          </div>
-
-          <EmptyState
-            v-else
-            icon="cpu"
-            title="暂无已登记的采集工位"
-          />
-        </div>
-      </div>
-    </div>
-
-    <div class="mon-side">
-      <!-- 最近归档录制数据质量速览 -->
-      <div class="card">
-        <div class="card-head">
-          <div><h2>最近入库录制抽检</h2></div>
-        </div>
-        <div class="card-body">
-          <div v-if="recentEpisodes.length" class="list-i mon-episodes">
-            <button
-              v-for="ep in recentEpisodes"
-              :key="ep.id"
-              type="button"
-              class="li mon-ep-item"
-              @click="activeEpisodeId = ep.id"
-            >
-              <span class="grow">
-                <span class="tt mono" :title="ep.file_name">{{ ep.file_name }}</span>
-                <span class="ss">{{ ep.scene_name || '未分场景' }} · {{ fmtDurMs(ep.duration_ms) }} · {{ fmtBytes(ep.size_bytes) }}</span>
-              </span>
-              <StatusBadge :kind="verdictBadge(ep.verdict).kind" :text="verdictBadge(ep.verdict).text" />
+          </header>
+          <article v-for="{ station: s, devices, status } in stationRows" :key="s.id" class="station">
+            <button type="button" class="station-head" :aria-expanded="expanded.includes(s.id)" @click="toggleStation(s.id)">
+              <AppIcon :name="expanded.includes(s.id) ? 'down' : 'right'" size="sm" />
+              <span class="station-name"><b class="cell-ellipsis" :title="s.name">{{ s.name }}</b><small class="mono">{{ s.code }}</small></span>
+              <span class="muted num device-count">{{ devices.length }} 台设备</span>
+              <span class="muted num disk">{{ s.disk_free_gb != null ? '剩余 ' + s.disk_free_gb.toFixed(1) + ' GB' : '—' }}</span>
+              <StatusBadge :kind="status.kind" :text="status.text" plain />
             </button>
-          </div>
-          <EmptyState
-            v-else
-            icon="inbox"
-            title="暂无最近录制条目"
-          />
-        </div>
+            <div v-if="expanded.includes(s.id)" class="station-body">
+              <div class="meta">
+                <span>主机地址 <b>{{ s.ip || '未上报' }}</b></span>
+                <span>客户端 <b>{{ s.client_ver || '—' }}</b></span>
+                <span>剩余磁盘 <b>{{ s.disk_free_gb != null ? s.disk_free_gb.toFixed(1) + ' GB' : '—' }}</b></span>
+                <span>心跳 <b>{{ fmtTime(s.last_seen_at) }}</b></span>
+              </div>
+              <div v-for="d in devices" :key="d.numericId" class="station-device">
+                <div class="device-info">
+                  <b>{{ d.name }}</b><small>{{ d.type }} · {{ cfgText(d.type, d.cfg) }}</small>
+                </div>
+                <span :class="d.calib ? 'muted' : 'warn'">{{ d.calib ? '已标定' : '未标定' }}</span>
+                <StatusBadge :kind="DV_ST[d.st][0]" :text="DV_ST[d.st][1]" plain />
+                <small v-if="d.statusNote" class="note">{{ d.statusNote }}</small>
+              </div>
+              <p v-if="!devices.length" class="muted">该工位暂未绑定设备</p>
+            </div>
+          </article>
+          <EmptyState v-if="!stationRows.length" icon="cpu" :title="devicesStore.loading ? '正在加载工位' : '暂无采集工位'" />
+        </section>
+      </div>
+      <div class="monitor-column">
+        <MonitorTelemetry :monitor="teleopMonitor" :processes="teleopProcesses" :failed="monitorFailed"
+          :processes-failed="processesFailed" :show-recording="!previewRecording" />
+
+        <section class="card recent">
+          <header><h2>最近入库</h2><span class="muted">全部工位</span></header>
+          <button v-for="ep in recentEpisodes" :key="ep.id" type="button" class="episode" @click="activeEpisodeId = ep.id">
+            <span class="filename">
+              <b class="cell-ellipsis" :title="ep.file_name">{{ ep.file_name }}</b>
+              <small class="cell-ellipsis">{{ ep.scene_name || '未分场景' }} · {{ fmtDurMs(ep.duration_ms) }} · {{ fmtBytes(ep.size_bytes) }}</small>
+            </span>
+            <StatusBadge :kind="verdictBadge(ep.verdict).kind" :text="verdictBadge(ep.verdict).text" plain />
+            <AppIcon name="right" size="sm" />
+          </button>
+          <EmptyState v-if="!recentEpisodes.length" icon="inbox" :title="episodesFailed ? '入库记录获取失败' : '暂无入库记录'" />
+        </section>
       </div>
     </div>
   </div>
-
   <EpisodeDrawer :episode-id="activeEpisodeId" @close="activeEpisodeId = null" />
-  <TeleopDebugDrawer :open="debugDrawerOpen" @close="debugDrawerOpen = false" />
 </template>
 
 <style scoped>
-.st-dev-st-tip {
-  display: inline-flex;
-  cursor: help;
+.monitor-page { container: monitor / inline-size; min-width: 0; }
+.monitor-header { align-items: center; margin-bottom: 16px; }
+.monitor-header :deep(.head-actions) { gap: 8px; }
+.time { font-size: 12.5px; }
+.auto { display: flex; gap: 10px; align-items: center; padding-inline: 16px; border-left: 1px solid var(--line); font-size: 13px; }
+.station-filter { width: 186px; }
+.monitor-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 30%, 420px);
+  gap: 16px; align-items: start; font-size: 13px;
 }
-.mon-kpis .kpi {
-  padding: 16px 20px;
+.monitor-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+header, .summary, .meta, .station-device, .episode {
+  display: flex; align-items: center; gap: 12px;
 }
-.mon-kpis .v {
-  font-size: 22px;
-  line-height: 1.2;
+header { justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--row-line); min-height: 52px; padding: 10px 16px; }
+h2 { font-size: 15px; color: var(--title); font-weight: 600; }
+b { font-weight: 500; }
+small, .meta, .summary { color: var(--muted); font-size: 12.5px; }
+.summary { gap: 20px; flex-wrap: wrap; }
+.meta b, .summary b { color: var(--text); margin-left: 4px; }
+.summary b.crit { color: var(--crit); }
+.summary b.warn, .warn { color: var(--warn); }
+.station + .station, .episode + .episode { border-top: 1px solid var(--row-line); }
+.station-head, .episode { width: 100%; padding: 12px 16px; border: 0; background: transparent; text-align: left; }
+.station-head:hover, .episode:hover, .station-head[aria-expanded="true"] { background: var(--btn-hover-bg); }
+.station-head { display: grid; grid-template-columns: auto minmax(0, 1fr) 15% 23% 100px; align-items: center; gap: 8px; min-height: 55px; }
+.station-name, .device-info { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.station-name b { width: auto; }
+.station-name small { flex: none; }
+.station-head :deep(.badge) { justify-self: end; }
+.station-head .ic, .episode .ic { color: var(--muted); }
+.station-body { background: var(--surface); padding: 0 16px 8px; border-radius: 0 0 8px 8px; }
+.meta { flex-wrap: wrap; gap: 5px 20px; padding: 12px 0; }
+.station-device { border-top: 1px solid var(--row-line); padding: 10px 0; flex-wrap: wrap; row-gap: 3px; }
+.device-info { flex: 1; flex-wrap: wrap; gap: 2px 10px; overflow-wrap: anywhere; }
+.note { flex: 1 0 100%; overflow-wrap: anywhere; }
+.episode { gap: 6px; padding-block: 10px; }
+.episode .filename { min-width: 0; flex: 1; }
+.filename small { margin-top: 2px; }
+@container monitor (max-width: 980px) {
+  .station-name { flex-direction: column; gap: 1px; }
+  .station-name b { max-width: 100%; }
+  .summary { gap: 5px 14px; }
 }
-.mon-teleop-card {
-  margin-bottom: 0;
+@container monitor (max-width: 859px) {
+  .monitor-grid { grid-template-columns: minmax(0, 1fr); }
+  .monitor-column { display: contents; }
+  .stations { order: 1; }
+  .recent { order: 2; }
 }
-.mon-main-grid {
-  grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
-  gap: 16px;
-  align-items: start;
+@container monitor (max-width: 660px) {
+  .time, .disk { display: none; }
+  .station-head { grid-template-columns: auto minmax(0, 1fr) auto 96px; }
+  .auto { padding-inline: 10px; }
+  .station-filter { width: 152px; }
 }
-.mon-left-col,
-.mon-side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-.st-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.st-panel {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.st-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.st-meta-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  font-size: 12.5px;
-}
-.st-meta-strip em {
-  font-style: normal;
-  margin-right: 4px;
-}
-.st-meta-strip b {
-  font-weight: 500;
-  color: var(--text);
-}
-.st-dev-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.st-dev-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--row-line);
-  flex-wrap: wrap;
-}
-.st-dev-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.st-dev-name {
-  font-weight: 500;
-  font-size: 13px;
-}
-.st-empty-devs {
-  padding: 10px 12px;
-  border-radius: 6px;
-  border: 1px dashed var(--line);
-  font-size: 12.5px;
-  text-align: center;
-}
-.mon-ep-item {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 6px;
-  padding-inline: 6px;
-  transition: background-color 0.15s;
-}
-.mon-ep-item .grow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  line-height: 1.35;
-}
-.mon-ep-item .tt { font-size: inherit; }
-.mon-ep-item .ss { font-size: 13px; }
-.mon-ep-item:hover {
-  background: var(--surface-2);
-}
-
-/* 实时推流视窗网格 */
-.mon-live-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.mon-live-grid.mode-pip {
-  grid-template-columns: 2fr 1fr;
-}
-.mon-live-grid.mode-single {
-  grid-template-columns: 1fr;
-}
-.mon-live-tile {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #0c1726;
-  border: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-}
-.mon-live-head {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 8px;
-  z-index: 2;
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  color: #e6f2ff;
-}
-.mon-live-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.mon-live-placeholder {
-  margin: auto;
-  color: #8ea6be;
-  font-size: 12.5px;
-}
-
-@media (max-width: 1000px) {
-  .mon-main-grid {
-    grid-template-columns: 1fr;
-  }
+@container monitor (max-width: 470px) {
+  .monitor-header { gap: 10px; }
+  .monitor-header :deep(.head-actions) { width: 100%; gap: 4px; }
+  .station-filter { flex: 1; min-width: 110px; }
+  .auto { padding-inline: 6px; gap: 6px; }
+  .station-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .device-count { display: none; }
+  .monitor-grid { gap: 12px; }
 }
 </style>
