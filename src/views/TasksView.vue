@@ -591,7 +591,7 @@ onBeforeUnmount(() => {
   <!-- TAB 1：采集任务 -->
   <template v-if="tab === 'tasks'">
     <div class="tk-live-wrap" :class="{ live: control.recording }">
-      <TeleopControlPanel @open-task="openTask" />
+      <TeleopControlPanel />
     </div>
 
     <div class="card task-list">
@@ -878,6 +878,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .tk-live-wrap {
   min-width: 340px;
+  margin-bottom: -6px;
 }
 .tk-live-wrap.live {
   position: sticky;

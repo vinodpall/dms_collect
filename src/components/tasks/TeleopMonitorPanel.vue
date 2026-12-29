@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import EmptyState from '@/components/EmptyState.vue'
+import { previewPrograms } from './previewStatus'
 import type { TeleopArmItem, TeleopDeviceItem, TeleopMonitorOut, TeleopProcessItem } from '@/api'
 
 const props = withDefaults(
@@ -28,9 +28,7 @@ const streamFailed = ref(false)
 
 const online = computed(() => Boolean(props.monitor?.online))
 const gatewayOk = computed(() => props.monitor?.gateway_ok !== false)
-const paused = computed(() => Boolean(props.monitor?.paused || props.monitor?.loop_state === 'PAUSED'))
-const reportedAge = computed(() => props.monitor?.reported_age_s)
-const ageIsStale = computed(() => reportedAge.value != null && reportedAge.value > 5)
+const programGroups = computed(() => previewPrograms(props.monitor, props.processes))
 
 const rawStreamUrl = computed(() => (online.value ? props.monitor?.stream_url || null : null))
 const liveStreamSrc = computed(() => {
@@ -95,11 +93,6 @@ function fmtNum(v: number | null | undefined, digits = 1): string {
   return v.toFixed(digits)
 }
 
-function fmtAgeSec(sec: number | null | undefined): string {
-  if (sec === null || sec === undefined || !Number.isFinite(sec)) return '—'
-  return `${sec.toFixed(1)}s 前`
-}
-
 const deviceCols = [
   { title: '设备', key: 'name', ellipsis: true },
   { title: '类型', key: 'type', width: 76, align: 'center' as const },
@@ -113,105 +106,59 @@ const deviceCols = [
 <template>
   <div class="tlp-panel" :class="{ compact }">
     <a-alert
-      v-if="monitor && !gatewayOk"
+      v-if="!compact && monitor && !gatewayOk"
       type="warning"
       show-icon
       message="平台消息网关异常，暂无法接收控制程序上报，当前离线状态仅供参考"
     />
     <a-alert
-      v-if="monitor?.error"
+      v-if="!compact && monitor?.error"
       type="error"
       show-icon
       :message="`控制程序报错：${monitor.error}`"
     />
 
-    <!-- 顶部状态概览条 -->
-    <div class="tlp-strip">
-      <div class="tlp-strip-item">
-        <span class="muted">控制程序</span>
-        <a-tooltip v-if="monitor && !gatewayOk" title="平台消息网关异常，暂无法接收控制程序上报">
-          <StatusBadge kind="warn" text="网关异常" />
-        </a-tooltip>
-        <StatusBadge v-else :kind="online ? 'good' : ''" :text="online ? '在线' : '离线'" />
-      </div>
-      <div class="tlp-strip-item">
-        <span class="muted">最近上报</span>
-        <b class="mono" :style="ageIsStale ? 'color:var(--warn)' : ''">
-          {{ fmtAgeSec(reportedAge) }}
-        </b>
-      </div>
-      <div class="tlp-strip-item">
-        <span class="muted">遥操作状态</span>
-        <a-tooltip
-          v-if="online && paused"
-          :title="monitor?.session_label ? `会话：${monitor.session_label}（控制环已暂停）` : '控制环处于暂停态'"
-        >
-          <StatusBadge kind="warn" text="已暂停" />
-        </a-tooltip>
-        <StatusBadge
-          v-else-if="online && (monitor?.session_label || monitor?.session_state)"
-          kind="info"
-          :text="monitor.session_label || monitor.session_state || '—'"
-        />
-        <span v-else class="muted">—</span>
-      </div>
-      <div class="tlp-strip-item">
-        <span class="muted">录制状态</span>
-        <span v-if="online && monitor?.recording" class="tlp-rec-chip">
-          <i class="tlp-rec-dot" />
-          {{ monitor.capture_label || monitor.capture_state || '录制中' }}
+    <!-- 程序在线状态单行条 -->
+    <div class="tlp-status-row">
+      <a-tooltip v-if="programGroups.control.tooltip" :title="programGroups.control.tooltip">
+        <span class="tlp-status-item">
+          <span class="tlp-status-name">{{ programGroups.control.label }}</span>
+          <StatusBadge
+            :kind="programGroups.control.warn ? 'warn' : programGroups.control.online ? 'good' : ''"
+            :text="programGroups.control.statusText"
+          />
         </span>
+      </a-tooltip>
+      <span v-else class="tlp-status-item">
+        <span class="tlp-status-name">{{ programGroups.control.label }}</span>
         <StatusBadge
-          v-else-if="online && (monitor?.capture_label || monitor?.capture_state)"
-          kind=""
-          :text="monitor.capture_label || monitor.capture_state || '未录制'"
+          :kind="programGroups.control.warn ? 'warn' : programGroups.control.online ? 'good' : ''"
+          :text="programGroups.control.statusText"
         />
-        <span v-else class="muted">—</span>
-      </div>
-      <div v-if="online && monitor?.max_age_ms != null" class="tlp-strip-item">
-        <span class="muted">最大延迟</span>
-        <b
-          class="mono"
-          :style="monitor.max_age_ms > 200 ? 'color:var(--warn)' : ''"
-        >
-          {{ Math.round(monitor.max_age_ms) }} ms
-        </b>
-      </div>
-    </div>
+      </span>
 
-    <!-- 算法侧程序状态条 -->
-    <div v-if="processes.length" class="tlp-proc-bar">
-      <div class="tlp-proc-label">
-        <span class="muted">算法侧程序</span>
-        <a-tooltip title="向进程管理程序查询；仅识别由其启动的程序，手工启动的显示未运行">
-          <span class="tlp-tip-trigger"><AppIcon name="info" size="sm" /></span>
-        </a-tooltip>
-      </div>
-      <div class="tlp-proc-list">
-        <a-tooltip v-for="proc in processes" :key="proc.name">
-          <template #title>
-            <div class="tlp-proc-tip">
-              <div>程序标识：<span class="mono">{{ proc.name }}</span></div>
-              <div v-if="proc.pid != null">PID：<span class="mono">{{ proc.pid }}</span></div>
-              <div v-if="proc.log_path">日志：<span class="mono">{{ proc.log_path }}</span></div>
-            </div>
-          </template>
-          <span class="tlp-proc-item" :class="{ running: proc.running }">
-            <span class="dot-s" :class="proc.running ? 'good' : ''" />
-            <span class="tlp-proc-name">{{ proc.label || proc.name }}</span>
-            <span class="tlp-proc-state">{{ proc.running ? '运行中' : '未运行' }}</span>
-            <span v-if="proc.running && proc.pid != null" class="mono muted tlp-proc-pid">PID {{ proc.pid }}</span>
+      <template v-if="programGroups.algorithms.length">
+        <span class="tlp-status-sep" aria-hidden="true" />
+        <template v-for="proc in programGroups.algorithms" :key="proc.key">
+          <a-tooltip v-if="proc.tooltip" :title="proc.tooltip">
+            <span class="tlp-status-item">
+              <span class="tlp-status-name">{{ proc.label }}</span>
+              <StatusBadge :kind="proc.online ? 'good' : ''" :text="proc.statusText" />
+            </span>
+          </a-tooltip>
+          <span v-else class="tlp-status-item">
+            <span class="tlp-status-name">{{ proc.label }}</span>
+            <StatusBadge :kind="proc.online ? 'good' : ''" :text="proc.statusText" />
           </span>
-        </a-tooltip>
-      </div>
+        </template>
+      </template>
     </div>
 
     <a-spin :spinning="loading && !monitor">
-      <EmptyState
-        v-if="!monitor || !online"
-        icon="cpu"
-        :title="!monitor ? '等待遥操作状态上报…' : !gatewayOk ? '消息网关异常，无法获取状态' : '控制程序当前不在线'"
-      />
+      <div v-if="!monitor || !online" class="tlp-offline-hint muted">
+        <AppIcon name="cpu" size="sm" />
+        <span>{{ !monitor ? '等待状态上报…' : !gatewayOk ? '消息网关异常，暂无法获取实时画面与设备状态' : '控制程序离线，启动后可查看实时画面与设备状态' }}</span>
+      </div>
 
       <div v-else class="tlp-body" :class="{ 'tlp-compact': compact }">
         <!-- 头部相机实时画面 (MJPEG) -->
@@ -356,116 +303,42 @@ const deviceCols = [
 .tlp-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
-.tlp-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  font-size: 12.5px;
-}
-.tlp-strip-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.tlp-proc-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px 16px;
-  flex-wrap: wrap;
-  padding: 9px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  font-size: 12.5px;
-}
-.tlp-proc-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-.tlp-tip-trigger {
-  display: inline-flex;
-  align-items: center;
-  color: var(--faint);
-  cursor: help;
-}
-.tlp-tip-trigger:hover {
-  color: var(--muted);
-}
-.tlp-proc-list {
+.tlp-status-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-}
-.tlp-proc-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  gap: 8px 14px;
+  padding: 7px 12px;
   border-radius: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--row-line);
   background: var(--surface);
+  font-size: 12.5px;
+}
+.tlp-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.tlp-status-name {
   color: var(--muted);
-  cursor: default;
-  transition: border-color 0.15s ease;
-}
-.tlp-proc-item:hover {
-  border-color: var(--line-strong);
-}
-.tlp-proc-item.running {
-  color: var(--text);
-}
-.tlp-proc-name {
   font-weight: 500;
 }
-.tlp-proc-state {
-  font-size: 12px;
-  color: var(--muted);
+.tlp-status-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  flex: none;
 }
-.tlp-proc-item.running .tlp-proc-state {
-  color: var(--good);
-}
-.tlp-proc-pid {
-  font-size: 11.5px;
-  padding-left: 6px;
-  border-left: 1px solid var(--row-line);
-}
-.tlp-proc-tip {
-  font-size: 12px;
-  line-height: 1.6;
-}
-.tlp-rec-chip {
-  display: inline-flex;
+.tlp-offline-hint {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 11px;
-  background: var(--crit-soft);
-  color: var(--crit);
-  font-size: 12px;
-  font-weight: 600;
-}
-.tlp-rec-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--crit-solid);
-  animation: tlp-pulse 1.5s infinite;
-}
-@keyframes tlp-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.55); }
-  70% { box-shadow: 0 0 0 6px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: 1px dashed var(--row-line);
+  font-size: 12.5px;
 }
 .tlp-body {
   display: grid;

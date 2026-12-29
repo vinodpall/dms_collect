@@ -3,22 +3,21 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import TeleopMonitorPanel from './TeleopMonitorPanel.vue'
 import { teleopApi, type TeleopControlAction, type TeleopProcessItem } from '@/api'
-import { useTasks, taskCountSummary } from '@/stores/tasks'
+import { useTasks } from '@/stores/tasks'
 import { useTaskControl } from '@/stores/taskControl'
 import { confirmDlg } from '@/composables/confirm'
 import { useVisiblePoll } from './useVisiblePoll'
 
-const emit = defineEmits<{ openTask: [id: number, records?: boolean] }>()
 const tasks = useTasks()
 const control = useTaskControl()
 const task = computed(() => tasks.runningTask)
-const counts = computed(() => task.value ? taskCountSummary(task.value) : null)
 const monitor = computed(() => control.monitor)
 const preview = ref(false)
 const devices = ref(false)
 const processes = ref<TeleopProcessItem[]>([])
 useVisiblePoll(() => preview.value ? 5000 : 0, async () => {
-  processes.value = await teleopApi.getProcesses()
+  const res = await teleopApi.getProcesses()
+  processes.value = Array.isArray(res) ? res : []
 })
 
 const elapsed = ref(0)
@@ -88,22 +87,11 @@ async function verifyMissing() {
 </script>
 
 <template>
-  <section class="card tctrl-card" aria-label="当前任务">
+  <section class="tctrl-widget" :class="{ live: control.recording }" aria-label="遥操作控制">
     <div class="tctrl-bar">
-      <div class="identity">
-        <div class="tk-caption">
-          <span>{{ task ? '当前任务' : control.recording ? '现场录制' : '当前任务' }}</span>
-          <span v-if="task" class="mono">{{ task.code || '#' + task.id }}</span>
-        </div>
-        <button v-if="task" class="task-name cell-ellipsis" :title="task.name" @click="emit('openTask', task.id)">{{ task.name }}</button>
-        <b v-else class="idle">{{ control.unavailable ? '等待状态更新' : control.recording ? '录制归属待核对' : '暂无运行任务' }}</b>
-      </div>
-      <div v-if="task && counts" class="counts">
-        <div class="row between">
-          <span class="num"><b>{{ counts.recorded }}</b><span v-if="counts.target"> / {{ counts.target }}</span> 条</span>
-          <a-button type="link" size="small" @click="emit('openTask', task.id, true)">录制记录<AppIcon name="right" size="sm" /></a-button>
-        </div>
-        <div v-if="counts.target" class="meter"><i :style="{ width: Math.min(100, counts.recorded * 100 / counts.target) + '%' }" /></div>
+      <div class="tctrl-title">
+        <span class="tctrl-icon" aria-hidden="true"><AppIcon name="robot" size="sm" /></span>
+        <span>遥操作控制</span>
       </div>
       <div class="actions">
         <a-button type="text" :aria-expanded="preview" @click="preview = !preview">
@@ -161,25 +149,53 @@ async function verifyMissing() {
 </template>
 
 <style scoped>
-.tctrl-card { padding: 16px 20px; }
-.tctrl-bar, .actions, .device-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tctrl-bar { gap: 16px 28px; }
-.identity { flex: 1 1 190px; min-width: 0; }
-.tk-caption, .counts, .main-act, .device-row small { color: var(--muted); font-size: 13px; }
-.tk-caption { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }
-.task-name, .idle { font: inherit; font-size: 17px; color: var(--title); font-weight: 600; }
-.task-name { border: none; background: transparent; text-align: left; padding: 0; cursor: pointer; }
-.task-name:hover { color: var(--accent-text); }
-.counts { flex: 1 1 170px; max-width: 248px; min-width: 0; }
-.counts b { color: var(--title); font-size: 18px; }
-.counts .row { align-items: center; gap: 6px; }
-.counts .ant-btn { padding: 0; font-size: 12px; }
-.meter { margin-top: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; height: 4px; }
-.meter i { display: block; height: 100%; background: var(--accent); }
+.tctrl-widget {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 75%, transparent);
+  background: var(--tab-track);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--line-strong) 22%, transparent);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.tctrl-widget.live {
+  border-color: color-mix(in srgb, var(--crit-solid) 55%, var(--line));
+  background: var(--surface);
+}
+.tctrl-bar, .actions, .device-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tctrl-bar { justify-content: space-between; gap: 8px 14px; min-height: 30px; }
+.tctrl-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  user-select: none;
+}
+.tctrl-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex: none;
+}
+.tctrl-widget.live .tctrl-icon {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+.tctrl-bar :deep(.ant-btn) {
+  height: 30px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.main-act, .device-row small { color: var(--muted); font-size: 12.5px; }
 .actions { margin-left: auto; gap: 8px; }
 .main-act:empty { display: none; }
-.main-act .ant-btn { min-width: 112px; }
-.main-act .ant-btn-loading:disabled {
+.main-act :deep(.ant-btn) { min-width: 104px; }
+.main-act :deep(.ant-btn-loading:disabled) {
   opacity: 1;
   color: var(--accent-text);
   background: var(--accent-soft);
@@ -188,29 +204,34 @@ async function verifyMissing() {
   font-variant-numeric: tabular-nums;
   cursor: progress;
 }
-.warning { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--warn); }
-.preview { margin-top: 16px; }
+.warning {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--row-line);
+  font-size: 12.5px;
+  color: var(--warn);
+}
+.preview {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--row-line);
+  font-size: 12.5px;
+}
 .device-row { justify-content: space-between; padding-block: 15px; border-bottom: 1px solid var(--line); }
 .device-row small { display: block; margin-top: 4px; }
 .emergency { margin-top: 14px; font-size: 13px; color: var(--muted); }
 .emergency summary { cursor: pointer; }
-@media (min-width: 992px) and (max-width: 1199px) {
-  .tctrl-card { padding: 14px; }
-  .tctrl-bar { gap: 14px; }
-  .identity { flex-basis: 155px; }
-  .counts { flex-basis: 150px; }
-  .actions { gap: 6px; }
-  .actions .ant-btn { padding-inline: 10px; }
-}
 @media (max-width: 991px) {
-  .counts { max-width: none; }
-  .actions { width: 100%; }
-  .main-act { margin-left: auto; }
+  .tctrl-widget { padding: 6px 10px; }
+  .actions { gap: 6px; }
+  .tctrl-bar :deep(.ant-btn) { padding-inline: 8px; }
 }
 @media (max-width: 560px) {
-  .tctrl-card { padding: 12px; }
-  .actions { gap: 4px; }
-  .actions .ant-btn { padding-inline: 8px; }
-  .main-act .ant-btn { min-width: auto; }
+  .actions { width: 100%; margin-left: 0; gap: 4px; }
+  .main-act { margin-left: auto; }
+  .main-act :deep(.ant-btn) { min-width: auto; }
 }
 </style>
