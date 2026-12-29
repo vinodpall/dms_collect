@@ -118,7 +118,7 @@ const columns = computed(() => {
     { title: '导出状态', key: 'state', width: 112, align: 'center' as const },
     { title: '标注', key: 'labeled', width: 86, align: 'center' as const },
     { title: '任务结果', key: 'outcome', width: 86, align: 'center' as const },
-    { title: '帧数 / 规格', key: 'stats', width: 132 },
+    { title: '帧数 / 规格', key: 'stats', width: 160 },
     { title: '输出位置', key: 'output', ellipsis: true },
     { title: '完成时间', key: 'finished', width: 154 },
     { title: '状态说明', key: 'remark', ellipsis: true },
@@ -474,6 +474,7 @@ onBeforeUnmount(() => {
       size="middle"
       :loading="listLoading"
       :columns="columns"
+      :scroll="{ x: 1160 }"
       :data-source="filteredRows"
       :row-selection="rowSelection"
       :pagination="{
@@ -524,13 +525,11 @@ onBeforeUnmount(() => {
 
         <!-- 帧数 / 规格（HDF5、MCAP 额外显示输出文件大小） -->
         <template v-else-if="column.key === 'stats'">
-          <span v-if="record.total_frames != null || record.segment_count != null || record.size_bytes" class="mono ds-stats">
-            <template v-if="record.total_frames != null">{{ record.total_frames }} 帧</template>
+          <span v-if="record.total_frames != null || record.segment_count != null || record.size_bytes" class="mono ds-item-stats">
+            <span v-if="record.total_frames != null">{{ record.total_frames }}&nbsp;帧</span>
             <template v-if="record.total_frames != null && record.segment_count != null"> / </template>
-            <template v-if="record.segment_count != null">{{ record.segment_count }} 段</template>
-            <template v-if="record.size_bytes">
-              <template v-if="record.total_frames != null || record.segment_count != null"> · </template>{{ fmtBytes(record.size_bytes) }}
-            </template>
+            <span v-if="record.segment_count != null">{{ record.segment_count }}&nbsp;段</span>
+            <span v-if="record.size_bytes" class="muted ds-item-size">{{ fmtBytes(record.size_bytes) }}</span>
           </span>
           <span v-else class="muted">—</span>
         </template>
@@ -657,10 +656,22 @@ onBeforeUnmount(() => {
   cursor: help;
 }
 
-.ds-stats {
+.ds-stats, .ds-item-stats {
   font-size: 12px;
   color: var(--text);
+}
+.ds-stats {
   white-space: nowrap;
+}
+.ds-item-stats {
+  display: block;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.ds-item-size {
+  display: block;
 }
 
 .ds-out-path {
