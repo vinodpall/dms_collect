@@ -35,7 +35,6 @@ const emit = defineEmits<{
   openTask: [id: number]
   openImportJob: [importId: number]
   openEpisode: [episodeId: number]
-  openUnassigned: [taskId: number]
 }>()
 
 const session = useSession()
@@ -500,9 +499,6 @@ const recCols = [
                   { value: 'missing', label: '缺失' },
                 ]"
               />
-              <a-button v-if="mayOperate" size="small" @click="emit('openUnassigned', detail.id)">
-                认领录制
-              </a-button>
             </div>
             <a-button
               v-if="importableCount > 0"

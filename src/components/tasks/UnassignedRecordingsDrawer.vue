@@ -11,7 +11,6 @@ import { toast } from '@/composables/toast'
 
 const props = defineProps<{
   open: boolean
-  defaultTaskId?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -80,7 +79,7 @@ watch(items, rows => {
 watch(() => props.open, open => {
   if (!open) return
   selectedDirs.value = []
-  targetTaskId.value = props.defaultTaskId ?? tasks.runningTask?.id
+  targetTaskId.value = tasks.runningTask?.id
   void searchTasks()
   void loadUnassigned()
 }, { immediate: true })

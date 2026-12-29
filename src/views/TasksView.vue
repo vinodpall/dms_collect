@@ -63,7 +63,6 @@ const activeImportJobId = ref<number | null>(null)
 const activeEpisodeId = ref<number | null>(null)
 const editingTask = ref<CollectTaskItem | null>(null)
 const unassignedOpen = ref(false)
-const unassignedDefaultTaskId = ref<number | null>(null)
 
 function openCreateTask() {
   editingTask.value = null
@@ -72,10 +71,6 @@ function openCreateTask() {
 function openEditTask(t: CollectTaskItem) {
   editingTask.value = t
   ui.wizardOpen = true
-}
-function openUnassigned(defaultTaskId?: number | null) {
-  unassignedDefaultTaskId.value = defaultTaskId ?? tasksStore.runningTask?.id ?? null
-  unassignedOpen.value = true
 }
 function openLocalUploadDrawer() {
   serverImportOpen.value = false
@@ -610,7 +605,7 @@ onBeforeUnmount(() => {
         <a-button
           v-if="tasksStore.unassigned.length > 0"
           type="text"
-          @click="openUnassigned()"
+          @click="unassignedOpen = true"
         >
           <AppIcon name="inbox" size="sm" />
           未归属录制
@@ -834,7 +829,6 @@ onBeforeUnmount(() => {
     @open-task="openTask"
     @open-import-job="openImportJob"
     @open-episode="(id) => (activeEpisodeId = id)"
-    @open-unassigned="(id) => openUnassigned(id)"
   />
   <TaskWizard
     :open="ui.wizardOpen"
@@ -845,7 +839,6 @@ onBeforeUnmount(() => {
   />
   <UnassignedRecordingsDrawer
     :open="unassignedOpen"
-    :default-task-id="unassignedDefaultTaskId"
     @close="unassignedOpen = false"
     @changed="refreshTaskArea"
     @open-episode="(id) => (activeEpisodeId = id)"
