@@ -85,3 +85,17 @@ export function previewPrograms(
 
   return { control, algorithms }
 }
+
+export function vrRunning(processes: TeleopProcessItem[]): boolean | undefined {
+  const vr = processes.find(p => /^vr(?:[_-]voice)?$/i.test(p?.name))
+    ?? processes.find(p => /\bVR\b/i.test(p?.label))
+  return typeof vr?.running === 'boolean' ? vr.running : undefined
+}
+
+export function teleopSession(m: TeleopMonitorOut | null) {
+  if (!m || m.gateway_ok === false) return { text: '未知', kind: 'warn' }
+  if (m.busy) return { text: '回零中', kind: 'warn' }
+  if (!m.online) return { text: '未启动', kind: '' }
+  if (m.paused) return { text: '已暂停', kind: 'warn' }
+  return { text: m.session_label || '—', kind: m.session_state === 'RUNNING' ? 'good' : '' }
+}

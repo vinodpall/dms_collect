@@ -1,13 +1,13 @@
 // Node 22.18+，无需浏览器或真实设备。运行 node --test tests/taskControl.test.mjs
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { controlAllowed, captureKeys, savedRecording } from '../src/stores/taskControlState.ts'
+import { controlAllowed, captureKeys, savedRecording, saveMonitorState } from '../src/stores/taskControlState.ts'
 
 const ready = {
   online: true, gateway_ok: true, control_enabled: true, motion_enabled: true,
   session_state: 'RUNNING', paused: false, recording: false, busy: false,
 }
-const context = { hasTask: true, recording: false, saving: false, uncertain: false, stopUnanswered: false }
+const context = { hasTask: true, recording: false, saving: false, uncertain: false }
 const can = (action, monitor, ctx) => controlAllowed(action, { ...ready, ...monitor }, { ...context, ...ctx })
 const ordinary = ['capture_start', 'capture_stop', 'pause', 'teleop_start', 'start_runtime', 'stop_runtime', 'start_vr', 'stop_vr']
 
@@ -53,12 +53,12 @@ test('录制中只可停止录制，未归属现场录制也可停止', () => {
   assert.ok(can('capture_stop', { recording: true }, { hasTask: false }))
 })
 
-test('只有正常停止无响应后才允许确认强制停止', () => {
-  assert.ok(!can('kill_runtime', ready))
-  assert.ok(!can('kill_runtime', { busy: true }))
-  assert.ok(can('kill_runtime', { busy: true }, { stopUnanswered: true, uncertain: true }))
-  assert.ok(!can('kill_runtime', { control_enabled: false }, { stopUnanswered: true }))
-  assert.ok(!can('kill_runtime', { online: false }, { stopUnanswered: true }))
+test('在线或回零时可直接强停，仍检查控制权限与网关', () => {
+  assert.ok(can('kill_runtime', ready))
+  assert.ok(can('kill_runtime', { online: false, busy: true }, { uncertain: true }))
+  assert.ok(!can('kill_runtime', { control_enabled: false }))
+  assert.ok(!can('kill_runtime', { gateway_ok: false }))
+  assert.ok(!can('kill_runtime', { online: false }))
 })
 
 test('保存核对区分旧记录、其他任务、拷贝中和记录异常', () => {
@@ -71,4 +71,17 @@ test('保存核对区分旧记录、其他任务、拷贝中和记录异常', ()
   assert.equal(savedRecording([old, next], before, 42), next)
   assert.equal(savedRecording([{ ...next, state: 'missing' }], before, 42).state, 'missing')
   assert.equal(savedRecording([{ ...next, task_id: null }], before, null).dir, 'new')
+})
+
+test('核对保存时区分恢复录制、仍在保存和状态不明', () => {
+  const active = { ...ready, recording: true }
+  assert.equal(saveMonitorState(ready), 'stopped')
+  assert.equal(saveMonitorState(active), 'recording')
+  for (const state of ['SAVING', 'copying']) {
+    assert.equal(saveMonitorState({ ...active, capture_state: state }), 'saving')
+  }
+  for (const m of [null, { ...active, online: false }, { ...active, busy: true },
+    { ...active, gateway_ok: false }, { ...ready, recording: undefined }]) {
+    assert.equal(saveMonitorState(m), 'unknown')
+  }
 })

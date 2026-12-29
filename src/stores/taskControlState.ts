@@ -10,18 +10,25 @@ export function savingReported(m: TeleopMonitorOut | null) {
   return ['SAVING', 'COPYING'].includes(m?.capture_state?.toUpperCase() ?? '')
 }
 
+// 只有明确的在线上报能纠正本地的停止时间，离线、回零和保存中的旧读数不能放行操作。
+export function saveMonitorState(m: TeleopMonitorOut | null) {
+  if (!m || m.gateway_ok === false || m.busy) return 'unknown'
+  if (savingReported(m)) return 'saving'
+  if (m.recording === false) return 'stopped'
+  return m.online && m.recording === true ? 'recording' : 'unknown'
+}
+
 interface ControlContext {
   hasTask: boolean
   recording: boolean
   saving: boolean
-  stopUnanswered: boolean
   uncertain: boolean
 }
 
 /** 页面按钮与发指令前的二次校验使用相同规则。 */
 export function controlAllowed(action: TeleopControlAction, m: TeleopMonitorOut, ctx: ControlContext) {
   if (!m.control_enabled || m.gateway_ok === false) return false
-  if (action === 'kill_runtime') return ctx.stopUnanswered && (m.online || !!m.busy)
+  if (action === 'kill_runtime') return m.online || !!m.busy
   if (ctx.uncertain || m.busy || ctx.saving || savingReported(m)) return false
   if (action === 'capture_stop') return m.online && !!m.recording
   if (ctx.recording || m.recording) return false

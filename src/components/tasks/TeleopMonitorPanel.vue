@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import { previewPrograms } from './previewStatus'
+import { previewPrograms, teleopSession } from './previewStatus'
 import type { TeleopArmItem, TeleopDeviceItem, TeleopMonitorOut, TeleopProcessItem } from '@/api'
 
 const props = withDefaults(
@@ -26,7 +26,8 @@ const streamPaused = ref(false)
 const streamNonce = ref(0)
 const streamFailed = ref(false)
 
-const online = computed(() => Boolean(props.monitor?.online))
+const session = computed(() => teleopSession(props.monitor))
+const online = computed(() => props.monitor?.online && gatewayOk.value && !props.monitor.busy)
 const gatewayOk = computed(() => props.monitor?.gateway_ok !== false)
 const programGroups = computed(() => previewPrograms(props.monitor, props.processes))
 
@@ -152,12 +153,17 @@ const deviceCols = [
           </span>
         </template>
       </template>
+      <span class="tlp-status-sep" aria-hidden="true" />
+      <span class="tlp-status-item">
+        <span class="tlp-status-name">遥操作</span>
+        <StatusBadge v-bind="session" />
+      </span>
     </div>
 
     <a-spin :spinning="loading && !monitor">
       <div v-if="!monitor || !online" class="tlp-offline-hint muted">
         <AppIcon name="cpu" size="sm" />
-        <span>{{ !monitor ? '等待状态上报…' : !gatewayOk ? '消息网关异常，暂无法获取实时画面与设备状态' : '控制程序离线，启动后可查看实时画面与设备状态' }}</span>
+        <span>{{ !monitor ? '等待状态上报…' : !gatewayOk ? '消息网关异常，暂无法获取实时画面与设备状态' : monitor.busy ? '回零完成后恢复预览' : '控制程序离线，启动后可查看实时画面与设备状态' }}</span>
       </div>
 
       <div v-else class="tlp-body" :class="{ 'tlp-compact': compact }">

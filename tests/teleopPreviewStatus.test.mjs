@@ -5,6 +5,7 @@ import {
   isControlProcess,
   isHiddenPreviewProcess,
   previewPrograms,
+  teleopSession, vrRunning,
 } from '../src/components/tasks/previewStatus.ts'
 
 test('隐藏预处理、标注服务和数据集导出服务（中英文标识均适用）', () => {
@@ -113,4 +114,21 @@ test('状态文案仅显示在线、离线或网关异常，并安全去重重�
     statusText: '离线',
   })
   assert.deepEqual(empty.algorithms, [])
+})
+
+test('VR 开关只取明确的进程状态，缺失不能当作关闭', () => {
+  assert.equal(vrRunning([{ name: 'vr_voice', running: true }]), true)
+  assert.equal(vrRunning([{ name: 'vr', running: false }]), false)
+  assert.equal(vrRunning([{ label: 'VR / 语音', running: true }]), true)
+  assert.equal(vrRunning([{ name: 'runtime', running: true }]), undefined)
+  assert.equal(vrRunning([{ name: 'vr' }]), undefined)
+})
+
+test('遥操作使用上报文案，暂停、回零和网关异常优先', () => {
+  const m = { online: true, session_state: 'RUNNING', session_label: '遥操作中' }
+  assert.deepEqual(teleopSession(m), { text: '遥操作中', kind: 'good' })
+  assert.equal(teleopSession({ ...m, paused: true }).text, '已暂停')
+  assert.equal(teleopSession({ ...m, online: false, busy: true }).text, '回零中')
+  assert.equal(teleopSession({ ...m, online: false }).text, '未启动')
+  assert.equal(teleopSession({ ...m, gateway_ok: false }).text, '未知')
 })
