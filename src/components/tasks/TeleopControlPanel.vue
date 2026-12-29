@@ -179,6 +179,15 @@ async function verifyMissing() {
 .actions { margin-left: auto; gap: 8px; }
 .main-act:empty { display: none; }
 .main-act .ant-btn { min-width: 112px; }
+.main-act .ant-btn-loading:disabled {
+  opacity: 1;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: progress;
+}
 .warning { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--warn); }
 .preview { margin-top: 16px; }
 .device-row { justify-content: space-between; padding-block: 15px; border-bottom: 1px solid var(--line); }
